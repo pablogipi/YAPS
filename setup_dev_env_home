@@ -1,0 +1,29 @@
+﻿#!/bin/bash
+
+#
+# Script to setup environment for development tools at current location
+# Bash version for home
+#
+
+CURDIR=`pwd`
+
+# source Houdini environment
+#cd /Library/Frameworks/Houdini.framework/Resources/
+#cd /Library/Frameworks/Houdini.framework/Versions/12.5.316.22/Resources/
+cd /Library/Frameworks/Houdini.framework/Versions/12.5.562/Resources/
+source houdini_setup_bash
+cd $CURDIR
+
+# set DSO preference to local dev copy
+#LOCAL_DEV=${CURDIR}/${HOUDINI_MAJOR_RELEASE}.${HOUDINI_MINOR_RELEASE}/dso
+LOCAL_DEV=${CURDIR}
+HOUDINI_DSO_PATH="${LOCAL_DEV};&"
+export HOUDINI_DSO_PATH
+
+# Set terminal title
+#echo -ne "\e]1;Houdini ${HOUDINI_MAJOR_RELEASE}.${HOUDINI_MINOR_RELEASE} Terminal\a"
+
+#echo "Development environment for ${HOUDINI_MAJOR_RELEASE}.${HOUDINI_MINOR_RELEASE} ready!"
+export PROMPT_COMMAND='echo -ne "\033]0;Phenomenon\007"'
+
+cd $CURDIR
