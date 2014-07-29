@@ -12,8 +12,9 @@
 #define __SOP_Phenomenon_h__
 
 #include <UT/UT_DSOVersion.h>
-
 #include <SOP/SOP_Node.h>
+#include "profile.h"
+
 
 #define INT_PARM(name, idx, vidx, t)	\
     return evalInt(name, &myOffsets[idx], vidx, t);
@@ -21,9 +22,25 @@
 #define FLT_PARM(name, idx, vidx, t)	\
     return evalFloat(name, &myOffsets[idx], vidx, t);
 
+#define BUILDSTAMP ( __DATE__ " " __TIME__ )
+
 class GEO_ParticleVertex;
 class GEO_PrimParticle;
 class GU_RayIntersect;
+class UT_AutoInterrupt;
+
+using pgp::Profile;
+
+struct resetFlags
+{
+    bool system;
+    bool visualization;
+
+    // struct initializer
+    resetFlags():
+        system(false),
+        visualization(false){}
+};
 
 class SOP_Phenomenon : public SOP_Node
 {
@@ -45,116 +62,187 @@ class SOP_Phenomenon : public SOP_Node
 
 
         void		        birthParticle(double sampleTime);
-        int			moveParticle(GA_Offset ptoff, const UT_Vector3 &force, double sampleTime);
+        int			moveParticle(GA_Offset ptoff, const UT_Vector3 &vel, double sampleTime);
 
         void		        initSystem();
         void		        timeStep(double sampleTime);
 
-        // Method to cook geometry for the SOP
+
+        /**
+            * @brief Main cook callback 
+            *
+            * This is the callback used by Houdini to cook out operator
+            *
+            * @param context execution context, time, thread, etc ...
+            *
+            * @return Error code OP_ERROR
+         */
         virtual OP_ERROR	cookMySop(OP_Context &context);
 
+        /**
+            * @brief First guide geo cook callback 
+            *
+            * The first guide geo will be only preview options for the particle
+            * system itself
+            *
+            * @param context execution context, time, thread, etc ...
+            *
+            * @return Error code OP_ERROR
+         */
+        virtual OP_ERROR	cookMyGuide1(OP_Context &context);
+
+        /**
+            * @brief Second cook callback 
+            *
+            * The second guide geo is auxiliary geometry used in the simulation
+            * like ground or domain
+            *
+            * @param context execution context, time, thread, etc ...
+            *
+            * @return Error code OP_ERROR
+         */
+        virtual OP_ERROR	cookMyGuide2(OP_Context &context);
+
     private:
-        const                   GU_Detail        *m_pOriginalSourceGdp; // Original source geometry
-        const                   GU_Detail        *m_pSourceGdp;         // Source geometry that will be used
-        GU_Detail               m_pSourceCopyGdp;      // Copy of the source geo, i ncase we need to manipulate it
-        GA_Index                     m_sourceNum; // Source point to birth from
-        GU_RayIntersect         *m_pCollider;
-        GEO_PrimParticle	*m_pParticleSystem;
-        CH_Manager		*chman; // Channel manager has time info for us
+        static const char* m_version;
+        const  GU_Detail        *m_pOriginalSourceGdp; // Original source geometry
+        const  GU_Detail        *m_pSourceGdp;         // Source geometry that will be used
+        GU_Detail        m_pSourceCopyGdp;      // Copy of the source geo, i ncase we need to manipulate it
+        GA_Index         m_sourceNum; // Source point to birth from
+        GU_RayIntersect  *m_pCollider;
+        GEO_PrimParticle *m_pParticleSystem;
+        CH_Manager       *chman; // Channel manager has time info for us
         //double                  timeStep;               // Frame time step. 1 / $FPS
-        double                  m_tinc;         // Simulation time increment. secsPerSample / substeps
-        double                  now;             // Current cook time
-        double                   lastCookTime;    // Last cooked time
-        uint                    m_particleIndexIt;         // Index iterator to add particles id
-        uint                    m_seed;            // Sim seed
-        float                   carryOnParticle; // Decimal part of particle generation. Used for time based birth.
+        double           m_tinc;         // Simulation time increment. secsPerSample / substeps
+        double           m_now;             // Current cook time
+        double           m_lastCookTime;    // Last cooked time
+        uint             m_particleIndexIt;         // Index iterator to add particles id
+        uint             m_seed;            // Sim seed
+        float            m_carryOnParticle; // Decimal part of particle generation. Used for time based birth.
+        resetFlags m_parmsdirty; /// Whether or not certain parameters force resets
 
         // Attributes
         //GB_AttributeRef	        sourceVelAttr;		// Velocity attrib in source
         //GB_AttributeRef	        vAttr;	                // My velocity attribute
         //GB_AttributeRef	        lifeAttr;		// My life attribute
         //GB_AttributeRef	        idAttr;		        // My id attribute
-        GA_ROHandleV3	        m_sourcev_h;		// Velocity attrib in source
-        GA_RWHandleV3	        m_v_h;	                // My velocity attribute
-        GA_RWHandleF	        m_life_h;		// My life attribute
+        GA_ROHandleV3           m_sourcev_h;		// Velocity attrib in source
+        GA_RWHandleV3           m_v_h;	                // My velocity attribute
+        GA_RWHandleF            m_life_h;		// My life attribute
         GA_RWHandleF            m_age_h;
-        GA_RWHandleI	        m_id_h;		        // My id attribute
+        GA_RWHandleI            m_id_h;		        // My id attribute
 
-        static int		*myOffsets;
+        static int		        *m_offsets;
 
         // Groups
         /// This is the group of geometry to be manipulated by this SOP and cooked
         /// by the method "cookInputGroups".
-        const GA_PointGroup	*sourceGrp;
-        static const char       *justBornGrpName;       // Just born point group
-        GA_PointGroup           *justBornGrp;           
+        const GA_PointGroup	    *m_pSourceGrp;
+        static const char       *m_justBornGrpName;       // Just born point group
+        GA_PointGroup           *m_pJustBornGrp;           
 
+        //
         // Parameters
+        //
         static const int        NUMPARM;                // Number of parameters
         // Names
-        static PRM_Name         names[];
-        static PRM_Name         simSwitcherName;
-        static PRM_Name         emisionNames[];
-        static PRM_Name         simNames[];
-        static PRM_Name         noiseNames[];
-        static PRM_Name         fluidNames[];
-        static PRM_Name         ptcNames[];
-        static PRM_Name         attributesNames[];
+        static PRM_Name         m_names[];
+        static PRM_Name         m_simSwitcher_names;
+        static PRM_Name         m_emitters_names[];
+        static PRM_Name         m_colliders_names[];
+        static PRM_Name         m_fields_names[];
+        static PRM_Name         m_simulation_names[];
+        static PRM_Name         m_solver_names[];
+        static PRM_Name         m_attributes_names[];
+        static PRM_Name         m_cvex_names[];
+        static PRM_Name         m_visualization_names[];
         // Defaults
-        static PRM_Default      defaults[];
-        static PRM_Default      simSwitcherDefaults[];
-        static PRM_Default      emisionDefaults[];
-        static PRM_Default      simDefaults[];
-        static PRM_Default      noiseDefaults[];
-        static PRM_Default      fluidDefaults[];
-        static PRM_Default      ptcDefaults[];
-        static PRM_Default      attributesDefaults[];
+        static PRM_Default      m_defaults[];
+        static PRM_Default      m_zeroVectorDefaults[];
+        static PRM_Default      m_oneVectorDefaults[];
+        static PRM_Default      m_simSwitcherDefaults[];
+        static PRM_Default      m_emitters_defaults[];
+        static PRM_Default      m_colliders_defaults[];
+        static PRM_Default      m_fields_defaults[];
+        static PRM_Default      m_simulation_defaults[];
+        static PRM_Default      m_solver_defaults[];
+        static PRM_Default      m_attributes_defaults[];
+        static PRM_Default      m_cvex_defaults[];
+        static PRM_Default      m_visualization_defaults[];
         // Ranges
-        static PRM_Range        substeps_range; 
-        static PRM_Range        life_range; 
-        static PRM_Range        lifevar_range; 
-        static PRM_Range        maxparticles_range; 
+        static PRM_Range        m_01R_range; 
+        static PRM_Range        m_substeps_range; 
+        static PRM_Range        m_life_range; 
+        static PRM_Range        m_lifevar_range; 
+        static PRM_Range        m_maxparticles_range; 
         // Menus
-        static PRM_ChoiceList   birthType_menu;
-        static PRM_Item         birthType_menu_items[];
+        static PRM_ChoiceList   m_birthType_menu;
+        static PRM_Item         m_birthType_menu_items[];
+        static PRM_ChoiceList   m_debug_menu;
+        static PRM_Item         m_debug_menu_items[];
+        static PRM_ChoiceList   m_collisionbehaviour_menu ;
+        static PRM_Item         m_collisionbehaviour_menu_items[];
         // Help
-        static const char       *start_help, *substeps_help, *seed_help, *randomEmit_help, 
-                     *birthType_help, *birth_help, *justBornGrp_help, *life_help, *lifevar_help,
-                     *maxparticles_help;
+        static const char       *m_start_help, *m_substeps_help; 
+        static const char       *m_randomEmit_help, *m_birthType_help, *m_birth_help, *m_justBornGrp_help, *m_life_help,
+                     *m_lifevar_help, *m_inheritvel_help, *m_vel_help, *m_var_help;
+        static const char       *m_gravity_help, *m_useground_help, *m_groundheight_help, *m_groundbehaviour_help, 
+                     *m_usedomain_help, *m_domaincenter_help, *m_domainrotate_help, *m_domainsize_help, *m_domainbehaviour_help;
+        static const char       *m_seed_help, *m_maxparticles_help, *m_debug_help;
+        static const char       *m_enableguides_help, *m_groundsize_help, *m_grounddiv_help, *m_domaindiv_help;
                       
-        static const char       *inheritvel_help, *vel_help, *var_help, *force_help;
+        static         const char       *resetSystemParmsNames[];
+        static         const uint       resetSystemParmsN;
+        static         const char       *resetVisualizationParmsNames[];
+        static         const uint       resetVisualizationParmsN;
+        UT_StringArray resetSystemParms, resetVisualizationParms;
         // Disable
-        //static PRM_DisableList  createattrbs_disable, snaptoplane_disable;
+        static PRM_Conditional  m_groundsize_disable, m_grounddiv_disable, m_domaindiv_disable;
+        static PRM_Conditional  m_useground_disable, m_usedomain_disable;
         // Evaluation functions
-        inline void     GROUP(UT_String         &str) { evalString(str, "group", 0, 0); }
+        //inline void     GROUP(UT_String         &str) { evalString(str, "group", 0, 0); }
 
-        inline int		START()                       { return evalInt("start", 0, 0); }
-        inline int		SUBSTEPS()                    { return evalInt("substeps", 0, 0); }
-        inline int		SEED()                        { return evalInt("seed", 0, 0); }
-        inline bool		RANDOM_EMIT()                 { return evalInt("randomEmit", 0, 0); }
-        inline int		BIRTH_TYPE()                  { return evalInt("birthType", 0, 0); }
-        inline int		BIRTH(float           t)      { return evalInt("birth", 0, t); }
-        inline bool		JUSTBORN()                    { return evalInt("justBornGrp", 0, 0); }
-        inline float		LIFE(float        t)      { return evalFloat("life", 0, t); }
-        inline float		LIFE_VAR(float    t)      { return evalFloat("lifevar", 0, t); }
-        inline int		MAX_PARTICLES()               { return evalInt("maxparticles", 0, 0); }
-        inline float		INHERIT_VEL(float t)      { return evalFloat("inheritvel", 0, t); }
-        inline float		VELX(float        t)      { return evalFloat("vel", 0, t); }
-        inline float		VELY(float        t)      { return evalFloat("vel", 1, t); }
-        inline float		VELZ(float        t)      { return evalFloat("vel", 2, t); }
-        inline float		VARX(float        t)      { return evalFloat("var", 0, t); }
-        inline float		VARY(float        t)      { return evalFloat("var", 1, t); }
-        inline float		VARZ(float        t)      { return evalFloat("var", 2, t); }
-        inline float		FX(float          t)      { return evalFloat("force", 0, t); }
-        inline float		FY(float          t)      { return evalFloat("force", 1, t); }
-        inline float		FZ(float          t)      { return evalFloat("force", 2, t); }
+        // Top layer
+        //inline int		START()                       { return evalInt("start", 0, 0); }
+        //inline int		SUBSTEPS()                    { return evalInt("substeps", 0, 0); }
+        // Emitters
+        //inline bool		RANDOM_EMIT()                 { return evalInt("randomEmit", 0, 0); }
+        //inline int		BIRTH_TYPE()                  { return evalInt("birthType", 0, 0); }
+        //inline int		BIRTH(float           t)      { return evalInt("birth", 0, t); }
+        //inline bool		JUSTBORN()                    { return evalInt("justBornGrp", 0, 0); }
+        //inline float		LIFE(float        t)      { return evalFloat("life", 0, t); }
+        //inline float		LIFE_VAR(float    t)      { return evalFloat("lifevar", 0, t); }
+        //inline float		INHERIT_VEL(float t)      { return evalFloat("inheritvel", 0, t); }
+        //inline float		VELX(float        t)      { return evalFloat("vel", 0, t); }
+        //inline float		VELY(float        t)      { return evalFloat("vel", 1, t); }
+        //inline float		VELZ(float        t)      { return evalFloat("vel", 2, t); }
+        //inline float		VARX(float        t)      { return evalFloat("var", 0, t); }
+        //inline float		VARY(float        t)      { return evalFloat("var", 1, t); }
+        //inline float		VARZ(float        t)      { return evalFloat("var", 2, t); }
+        // Collisions
+        // Fields
+        // Simulation
+        //inline float		GRAVITYX(float          t)      { return evalFloat("gravity", 0, t); }
+        //inline float		GRAVITYY(float          t)      { return evalFloat("gravity", 1, t); }
+        //inline float		GRAVITYZ(float          t)      { return evalFloat("gravity", 2, t); }
+        //Solver
+        //inline int		SEED()                        { return evalInt("seed", 0, 0); }
+        //inline int		MAX_PARTICLES()               { return evalInt("maxparticles", 0, 0); }
+        //CVEX
+        //Visualization
         // Values
-        // TODO: tener variables para cada parametro.
-        // Segiur la misma inicializacion que en Mesh Deformer
         UT_String               m_sourceGrpName_prm;
-        bool                    m_justBornGrp_prm, prm_randomEmit;
-        int                     prm_start, prm_substeps, prm_seed, prm_birthType, prm_birth, m_maxparticles_prm;
-        float                   m_life_prm, m_lifevar_prm, m_inheritvel_prm, m_vel_prm[3], m_var_prm[3], m_force_prm[3];
+        bool                    m_justBornGrp_prm, m_randomEmit_prm;
+        int                     m_start_prm, m_substeps_prm, m_seed_prm, m_birthType_prm, m_birth_prm;
+        int                     m_debug_prm, m_maxparticles_prm, m_enableguides_prm, m_groundsize_prm;
+        int                     m_grounddiv_prm, m_domaindiv_prm, m_useground_prm, m_groundbehaviour_prm;
+        int                     m_usedomain_prm, m_domainbehaviour_prm;
+        float                   m_life_prm, m_lifevar_prm, m_inheritvel_prm, m_vel_prm[3], m_var_prm[3], m_gravity_prm[3];
+        float                   m_groundheight_prm, m_domaincenter_prm[3], m_domainrotate_prm[3], m_domainsize_prm[3];
+
+        // For profiling
+        Profile                 *m_timer; //Simple timer for profiling
+
 
 
 
@@ -163,6 +251,58 @@ class SOP_Phenomenon : public SOP_Node
         // This variable is used together with the call to the "checkInputChanged"
         // routine to notify the handles (if any) if the input has changed.
         GU_DetailGroupPair	 myDetailGroupPair;
+
+        /**
+            * @brief Get node parameters values
+            *
+            * @param now time to sample parameters
+            *
+            * @return struct with all flags indicating what areas of the
+            * operator need to be reset
+         */
+        resetFlags updateParametersValues (double now);
+
+        /**
+            * @brief Whether the GDP is correctly initialised 
+            *
+            * This is used to know if the GDP for some reason is not correct and
+            * the whole system needs to be reset.
+            * At the moment these are the conditions needed to know that the
+            * particle system has been correctly initialised:
+            * - There is at least one particle system primitive
+            * - There is at least 6 point attributes (P, Pw, id, v, life, age)
+            * 
+            * @return true if it is correct, false otherwise
+         */
+        bool isGdpCorrectlyInitialised ();
+
+        /**
+            * @brief Solve collisions with simulation ground 
+            *
+            * Check wheter or not particle has collided with simulation ground.
+            * If collision has happened update velocity according and fix
+            * particle position.
+            *
+            * @param ptOffset offset of particle to check
+            * @param groundHeight ground position in Y
+            * @param vel current velocity
+            *
+            * @return true if collision has happened
+         */
+        bool solveGroundCollision (const GA_Offset ptOffset, const float groundHeight, UT_Vector3 &vel);
+
+        /**
+            * @brief Calculate reflect direction 
+            *
+            * Calculate reflect vector given an initial direction and a surface
+            * normal. Mostly used to calculate collisions vectors.
+            *
+            * @param incident incident vector
+            * @param normal normal vector
+            *
+            * @return Reflected vector normalized
+         */
+        UT_Vector3 reflectVector (const UT_Vector3 &incident, const UT_Vector3 &normal);
 };
 
 #endif

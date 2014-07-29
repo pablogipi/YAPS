@@ -1,0 +1,43 @@
+" File: .lvimrc
+" Author: Pablo Gimenez <pablogipi@gmail.com>
+" Description: setup Mesh Deformer project for TDVim
+" Last Modified: March 23, 2013
+
+"echomsg "Loading .lvimrc"
+
+" Compile flags for HDK
+if tdvim#GetOS() == 2
+    " Mac
+    let g:tdvim_compiler_options="-D_GNU_SOURCE -DMAKING_DSO -DMBSD -DMBSD_COCOA -DMBSD_INTEL -arch x86_64 -DAMD64 -fPIC -DSIZEOF_VOID_P=8 -DSESI_LITTLE_ENDIAN -DENABLE_THREADS -DUSE_PTHREADS -D_REENTRANT -DNEED_SPECIALIZATION_STORAGE -DGCC3 -DGCC4 -Wall -W -Wno-parentheses -Wno-sign-compare -Wno-uninitialized -Wunused -Wno-unused-parameter -Wno-deprecated -Wno-reorder -O2 -DMAKING_DSO"
+     
+else
+    " Linux
+    let g:tdvim_compiler_options="-Wall -W -DLINUX -m64 -DAMD64 -fPIC -DSIZEOF_VOID_P=8 -DSESI_LITTLE_ENDIAN -DENABLE_THREADS -DUSE_PTHREADS  -DENABLE_UI_THREADS -DGCC3 -DGCC4 -Wno-parentheses -Wno-sign-compare -Wno-reorder -Wno-uninitialized -Wunused -Wno-unused-parameter -Wno-unused-private-field -Wno-deprecated -fno-strict-aliasing"
+endif
+
+if exists("$HT")
+    let g:tdvim_compiler_includes="-I" . $HT . "/include"
+    let s:tdvim_includes="-I" . $HT . "/include"
+    set path+=s:tdvim_includes
+else
+    " Set explicit HDK includes path
+    let g:tdvim_compiler_includes="-I/Library/Frameworks/Houdini.framework/Resources/toolkit/include"
+endif
+
+" Tags setup for project:
+set tags+=./libstdc++.tags
+set tags+=./hdk.tags
+
+
+" SVN setup
+"let g:svnj_trunk_url = "file:///Users/pablo/Dropbox/SVNrepo/HDK/VRAY/RenderIt/trunk"
+"let g:svnj_branch_url = "file:///Users/pablo/Dropbox/SVNrepo/HDK/VRAY/RenderIt/branches, file:///Users/pablo/Dropbox/SVNrepo/HDK/VRAY/RenderIt/tags"
+
+
+" Autowrite files
+set autowrite
+set hidden
+set switchbuf="useopen,usetab"
+
+
+"vim: set ft=vim
