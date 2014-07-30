@@ -62,6 +62,7 @@ class SOP_Phenomenon : public SOP_Node
 
 
         void		        birthParticle(double sampleTime);
+        /// DEPRECATED
         int			moveParticle(GA_Offset ptoff, const UT_Vector3 &vel, double sampleTime);
 
         void		        initSystem();
@@ -122,10 +123,6 @@ class SOP_Phenomenon : public SOP_Node
         resetFlags m_parmsdirty; /// Whether or not certain parameters force resets
 
         // Attributes
-        //GB_AttributeRef	        sourceVelAttr;		// Velocity attrib in source
-        //GB_AttributeRef	        vAttr;	                // My velocity attribute
-        //GB_AttributeRef	        lifeAttr;		// My life attribute
-        //GB_AttributeRef	        idAttr;		        // My id attribute
         GA_ROHandleV3           m_sourcev_h;		// Velocity attrib in source
         GA_RWHandleV3           m_v_h;	                // My velocity attribute
         GA_RWHandleF            m_life_h;		// My life attribute
@@ -133,6 +130,55 @@ class SOP_Phenomenon : public SOP_Node
         GA_RWHandleI            m_id_h;		        // My id attribute
 
         static int		        *m_offsets;
+
+        /**
+            * @var m_domainOnverseXform
+            * Domain inverse transform
+         */
+        UT_XformOrder m_xformOrder;
+
+        /**
+            * @var m_domainXform
+            * Domain transform
+         */
+        UT_Matrix4 m_domainXform;
+
+        /**
+            * @var m_domainInverseXform
+            * Domain inverse transform
+         */
+        UT_Matrix4 m_domainInverseXform;
+
+        /**
+            * @var m_domainNoScaleXform
+            * Domain transform without scale component
+         */
+        UT_Matrix4 m_domainNoScaleXform;
+
+        /**
+            * @var m_domainNoScaleInverseXform
+            * Domain inverse transform without scale component
+         */
+        UT_Matrix4 m_domainNoScaleInverseXform;
+        
+        /**
+            * @var m_domainOnlyRotXform
+            * Domain transform without scale component
+         */
+        UT_Matrix4 m_domainOnlyRotXform;
+
+        /**
+            * @var m_domainOnlyRotInverseXform
+            * Domain inverse transform without scale component
+         */
+        UT_Matrix4 m_domainOnlyRotInverseXform;
+
+        /**
+            * @var m_groundN
+            * Ground normal
+         */
+        UT_Vector3 m_groundN;
+        
 
         // Groups
         /// This is the group of geometry to be manipulated by this SOP and cooked
@@ -184,10 +230,12 @@ class SOP_Phenomenon : public SOP_Node
         static PRM_Item         m_collisionbehaviour_menu_items[];
         // Help
         static const char       *m_start_help, *m_substeps_help; 
-        static const char       *m_randomEmit_help, *m_birthType_help, *m_birth_help, *m_justBornGrp_help, *m_life_help,
-                     *m_lifevar_help, *m_inheritvel_help, *m_vel_help, *m_var_help;
-        static const char       *m_gravity_help, *m_useground_help, *m_groundheight_help, *m_groundbehaviour_help, 
-                     *m_usedomain_help, *m_domaincenter_help, *m_domainrotate_help, *m_domainsize_help, *m_domainbehaviour_help;
+        static const char       *m_randomEmit_help, *m_birthType_help, *m_birth_help, *m_justBornGrp_help, *m_life_help;
+        static const char       *m_lifevar_help, *m_inheritvel_help, *m_vel_help, *m_var_help;
+        static const char       *m_gravity_help, *m_useground_help, *m_groundheight_help, *m_groundbehaviour_help;
+        static const char       *m_usedomain_help, *m_domaincenter_help, *m_domainrotate_help, *m_domainsize_help, *m_domainbehaviour_help;
+        static const char       *m_domainx_help, *m_domainnegx_help, *m_domainy_help, *m_domainnegy_help, *m_domainz_help, *m_domainnegz_help;
+        static const char       *m_groundbounciness_help, *m_groundfriction_help, *m_domainbounciness_help, *m_domainfriction_help;
         static const char       *m_seed_help, *m_maxparticles_help, *m_debug_help;
         static const char       *m_enableguides_help, *m_groundsize_help, *m_grounddiv_help, *m_domaindiv_help;
                       
@@ -236,9 +284,11 @@ class SOP_Phenomenon : public SOP_Node
         int                     m_start_prm, m_substeps_prm, m_seed_prm, m_birthType_prm, m_birth_prm;
         int                     m_debug_prm, m_maxparticles_prm, m_enableguides_prm, m_groundsize_prm;
         int                     m_grounddiv_prm, m_domaindiv_prm, m_useground_prm, m_groundbehaviour_prm;
-        int                     m_usedomain_prm, m_domainbehaviour_prm;
+        int                     m_usedomain_prm, m_domainbehaviour_prm, m_domainx_prm, m_domainnegx_prm;
+        int                     m_domainy_prm, m_domainnegy_prm, m_domainz_prm, m_domainnegz_prm;
         float                   m_life_prm, m_lifevar_prm, m_inheritvel_prm, m_vel_prm[3], m_var_prm[3], m_gravity_prm[3];
         float                   m_groundheight_prm, m_domaincenter_prm[3], m_domainrotate_prm[3], m_domainsize_prm[3];
+        float                   m_groundbounciness_prm, m_groundfriction_prm, m_domainbounciness_prm, m_domainfriction_prm;
 
         // For profiling
         Profile                 *m_timer; //Simple timer for profiling
@@ -279,17 +329,36 @@ class SOP_Phenomenon : public SOP_Node
         /**
             * @brief Solve collisions with simulation ground 
             *
-            * Check wheter or not particle has collided with simulation ground.
+            * Check whether or not particle has collided with simulation ground.
             * If collision has happened update velocity according and fix
             * particle position.
+            * This function updates pos and vel from the parameters
             *
-            * @param ptOffset offset of particle to check
-            * @param groundHeight ground position in Y
+            * @param pos current position
             * @param vel current velocity
+            * @param groundHeight ground position in Y
             *
             * @return true if collision has happened
          */
-        bool solveGroundCollision (const GA_Offset ptOffset, const float groundHeight, UT_Vector3 &vel);
+        bool solveGroundCollision (UT_Vector3 &pos, UT_Vector3 &vel, const float groundHeight=0.0);
+
+        /**
+            * @brief Solve collisions with simulation domain
+            *
+            * Check whether or not particle has collided with simulation ground.
+            * If collision has happened update velocity according and fix
+            * particle position.
+            * This function updates pos and vel from the parameters
+            *
+            * @param pos current position
+            * @param vel current velocity
+            * @param center domain center
+            * @param rot domain rotation, in case is not axis aligned
+            * @param size domain dimensions
+            *
+            * @return true if collision has happened
+         */
+        bool solveDomainCollision (UT_Vector3 &pos, UT_Vector3 &vel);
 
         /**
             * @brief Calculate reflect direction 

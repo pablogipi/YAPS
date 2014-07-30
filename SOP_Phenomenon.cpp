@@ -96,12 +96,22 @@ SOP_Phenomenon::m_simulation_names[] = {
     PRM_Name("gravity",         "Gravity"),
     PRM_Name("useground",       "Use Ground"),
     PRM_Name("groundheight",    "Ground Height"),
-    PRM_Name("groundbehaviour", "Ground Behaviour"),
+    PRM_Name("groundbehaviour", "Collision Behaviour"),
+    PRM_Name("groundbounciness", "Bounciness"),
+    PRM_Name("groundfriction", "Friction"),
     PRM_Name("usedomain",       "Use Domain"),
     PRM_Name("domaincenter",    "Center"),
     PRM_Name("domainrotate",    "Rotate"),
     PRM_Name("domainsize",      "Size"),
-    PRM_Name("domainbehaviour", "Domain Behaviour"),
+    PRM_Name("domainx",         "+X"),
+    PRM_Name("domainnegx",      "-X"),
+    PRM_Name("domainy",         "+Y"),
+    PRM_Name("domainnegy",      "-Y"),
+    PRM_Name("domainz",         "+Z"),
+    PRM_Name("domainnegz",      "-Z"),
+    PRM_Name("domainbehaviour", "Collision Behaviour"),
+    PRM_Name("domainbounciness", "Bounciness"),
+    PRM_Name("domainfriction", "Friction"),
 };
 
 // Solver tab
@@ -162,7 +172,7 @@ SOP_Phenomenon::m_simSwitcherDefaults[] = {
     PRM_Default(9, "EMITTERS"), 
     PRM_Default(0, "COLLIDERS"), 
     PRM_Default(0, "FIELDS"), 
-    PRM_Default(10, "SIMULATION"), 
+    PRM_Default(20, "SIMULATION"), 
     PRM_Default(0, "ATTRIBUTES"), 
     PRM_Default(3, "SOLVER"), 
     PRM_Default(4, "VISUALIZATION"), 
@@ -189,6 +199,7 @@ SOP_Phenomenon::m_fields_defaults[] = {
 PRM_Default 
 SOP_Phenomenon::m_simulation_defaults[] = {
     PRM_Default(0, ""), PRM_Default(-9.8, ""), PRM_Default(0, ""), // Gravity
+    PRM_Default(0.9, ""), // Bounciness
 };
 
 // Solver tab
@@ -286,15 +297,25 @@ const char  *SOP_Phenomenon::m_var_help = "Add variance to inherit velocity. The
 // Colliders tab
 // Fields tab
 // Simulation tab
-const char  *SOP_Phenomenon::m_gravity_help = "Simulation world gravity";
-const char  *SOP_Phenomenon::m_useground_help = "Enable generic ground collider";
-const char  *SOP_Phenomenon::m_groundheight_help = "Ground height";
+const char  *SOP_Phenomenon::m_gravity_help         = "Simulation world gravity";
+const char  *SOP_Phenomenon::m_useground_help       = "Enable generic ground collider";
+const char  *SOP_Phenomenon::m_groundheight_help    = "Ground height";
 const char  *SOP_Phenomenon::m_groundbehaviour_help = "Ground collision behaviour";
-const char  *SOP_Phenomenon::m_usedomain_help = "Enable world domain";
-const char  *SOP_Phenomenon::m_domaincenter_help = "Simulation domain center";
-const char  *SOP_Phenomenon::m_domainrotate_help = "Simulation domain rotation";
-const char  *SOP_Phenomenon::m_domainsize_help = "Simulation domain dimensions";
+const char  *SOP_Phenomenon::m_groundbounciness_help = "Amount of energy accumulated after collision with ground";
+const char  *SOP_Phenomenon::m_groundfriction_help = "Friction between particles and the ground. This is a force against the particle motion and the collision normal";
+const char  *SOP_Phenomenon::m_usedomain_help       = "Enable world domain";
+const char  *SOP_Phenomenon::m_domaincenter_help    = "Simulation domain center";
+const char  *SOP_Phenomenon::m_domainrotate_help    = "Simulation domain rotation";
+const char  *SOP_Phenomenon::m_domainsize_help      = "Simulation domain dimensions";
+const char  *SOP_Phenomenon::m_domainx_help         = "Close, calculate collisions with simulation domain X axis";
+const char  *SOP_Phenomenon::m_domainnegx_help      = "Close, calculate collisions with simulation domain -X axis";
+const char  *SOP_Phenomenon::m_domainy_help         = "Close, calculate collisions with simulation domain Y axis";
+const char  *SOP_Phenomenon::m_domainnegy_help      = "Close, calculate collisions with simulation domain -Y axis";
+const char  *SOP_Phenomenon::m_domainz_help         = "Close, calculate collisions with simulation domain Z axis";
+const char  *SOP_Phenomenon::m_domainnegz_help      = "Close, calculate collisions with simulation domain -Z axis";
 const char  *SOP_Phenomenon::m_domainbehaviour_help = "Domain collisions behaviour";
+const char  *SOP_Phenomenon::m_domainbounciness_help = "Amount of energy accumulated after collision with domain";
+const char  *SOP_Phenomenon::m_domainfriction_help = "Friction between particles and the domain. This is a force against the particle motion and the collision normal";
 // Attributes tab
     // CVEX tab
 // Solver tab
@@ -351,12 +372,22 @@ SOP_Phenomenon::myTemplateList[] = {
         PRM_Template(PRM_FLT,           1, &m_simulation_names[2], PRMzeroDefaults, 0, &PRMdistRange, 0, 0, 1, m_groundheight_help, &m_useground_disable), // Ground Height
         PRM_Template(PRM_ORD_E,         1, &m_simulation_names[3], PRMzeroDefaults, &m_collisionbehaviour_menu, 0, 0, 0, 1,
                 m_groundbehaviour_help, &m_useground_disable), // Ground Behaviour
-        PRM_Template(PRM_TOGGLE_E,      1, &m_simulation_names[4], PRMzeroDefaults, 0, 0, 0, 0, 1, m_usedomain_help, 0), // Use Domain
-        PRM_Template(PRM_XYZ,           3, &m_simulation_names[5], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_domaincenter_help, &m_usedomain_disable), // Domain Origin
-        PRM_Template(PRM_XYZ,           3, &m_simulation_names[6], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_domainrotate_help, &m_usedomain_disable), // Domain Rotate
-        PRM_Template(PRM_XYZ,           3, &m_simulation_names[7], m_oneVectorDefaults, 0, 0, 0, 0, 1, m_domainsize_help, &m_usedomain_disable), // Domain Size
-        PRM_Template(PRM_ORD_E,         1, &m_simulation_names[8], PRMzeroDefaults, &m_collisionbehaviour_menu, 0, 0, 0, 1,
+        PRM_Template(PRM_FLT,           1, &m_simulation_names[4], &m_simulation_defaults[3], 0, &PRMunitRange, 0, 0, 1, m_groundbounciness_help, &m_useground_disable), // Ground Bounciness
+        PRM_Template(PRM_FLT,           1, &m_simulation_names[5], PRMzeroDefaults, 0, &PRMunitRange, 0, 0, 1, m_groundfriction_help, &m_useground_disable), // Ground Friction
+        PRM_Template(PRM_TOGGLE_E,      1, &m_simulation_names[6], PRMzeroDefaults, 0, 0, 0, 0, 1, m_usedomain_help, 0), // Use Domain
+        PRM_Template(PRM_XYZ,           3, &m_simulation_names[7], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_domaincenter_help, &m_usedomain_disable), // Domain Origin
+        PRM_Template(PRM_XYZ,           3, &m_simulation_names[8], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_domainrotate_help, &m_usedomain_disable), // Domain Rotate
+        PRM_Template(PRM_XYZ,           3, &m_simulation_names[9], m_oneVectorDefaults, 0, 0, 0, 0, 1, m_domainsize_help, &m_usedomain_disable), // Domain Size
+        PRM_Template(PRM_TOGGLE_E | PRM_TYPE_JOIN_NEXT,      1, &m_simulation_names[10], PRMoneDefaults, 0, 0, 0, 0, 1, m_domainx_help, &m_usedomain_disable), // +X
+        PRM_Template(PRM_TOGGLE_E | PRM_TYPE_JOIN_NEXT,      1, &m_simulation_names[11], PRMoneDefaults, 0, 0, 0, 0, 1, m_domainnegx_help, &m_usedomain_disable), // -X
+        PRM_Template(PRM_TOGGLE_E | PRM_TYPE_JOIN_NEXT,      1, &m_simulation_names[12], PRMoneDefaults, 0, 0, 0, 0, 1, m_domainy_help, &m_usedomain_disable), // +Y
+        PRM_Template(PRM_TOGGLE_E | PRM_TYPE_JOIN_NEXT,      1, &m_simulation_names[13], PRMoneDefaults, 0, 0, 0, 0, 1, m_domainnegy_help, &m_usedomain_disable), // -Y
+        PRM_Template(PRM_TOGGLE_E | PRM_TYPE_JOIN_NEXT,      1, &m_simulation_names[14], PRMoneDefaults, 0, 0, 0, 0, 1, m_domainz_help, &m_usedomain_disable), // +Z
+        PRM_Template(PRM_TOGGLE_E,      1, &m_simulation_names[15], PRMoneDefaults, 0, 0, 0, 0, 1, m_domainnegz_help, &m_usedomain_disable), // -Z
+        PRM_Template(PRM_ORD_E,         1, &m_simulation_names[16], PRMzeroDefaults, &m_collisionbehaviour_menu, 0, 0, 0, 1,
                 m_domainbehaviour_help, &m_usedomain_disable), // Ground Behaviour
+        PRM_Template(PRM_FLT,           1, &m_simulation_names[17], &m_simulation_defaults[3], 0, &PRMunitRange, 0, 0, 1, m_domainbounciness_help, &m_usedomain_disable), // Domain Bounciness
+        PRM_Template(PRM_FLT,           1, &m_simulation_names[18], PRMzeroDefaults, 0, &PRMunitRange, 0, 0, 1, m_domainfriction_help, &m_usedomain_disable), // Domain Friction
     // Solver parameters
         PRM_Template(PRM_INT,           1, &m_solver_names[0],  PRMzeroDefaults, 0, 0,0, 0, 1, m_seed_help, 0), // Seed
         PRM_Template(PRM_INT,           1, &m_solver_names[1],  PRMzeroDefaults,  0, &m_maxparticles_range, 0, 0, 1, m_maxparticles_help, 0), // Max # of particles
@@ -385,20 +416,28 @@ const char       *SOP_Phenomenon::resetSystemParmsNames[] = {
     "seed",
     "maxparticles",
     "debug",
+    "useground",
+    "groundheight",
+    "groundbehaviour"
+    "usedomain",
+    "domaincenter",
+    "domainrotate",
+    "domainsize",
+    "domainx",
+    "domainnegx",
+    "domainy",
+    "domainnegy",
+    "domainz",
+    "domainnegz",
+    "domainbehaviour",
 };
 const uint       SOP_Phenomenon::resetSystemParmsN = 5;
 // Parameters that resets visualization
 const char       *SOP_Phenomenon::resetVisualizationParmsNames[] = {
     "enableguides",
-    "useground",
     "groundsize",
-    "groundheight",
     "grounddiv",
-    "usedomain",
     "domaindiv",
-    "domaincenter",
-    "domainrotate",
-    "domainsize",
 };
 const uint       SOP_Phenomenon::resetVisualizationParmsN = 0;
 
@@ -420,7 +459,7 @@ SOP_Phenomenon::myConstructor(OP_Network *net, const char *name, OP_Operator *op
 SOP_Phenomenon::SOP_Phenomenon(OP_Network *net, const char *name, OP_Operator *op)
 : SOP_Node(net, name, op), 
     resetSystemParms(resetSystemParmsNames), resetVisualizationParms(resetVisualizationParmsNames),
-    m_timer(0)
+    m_timer(0), m_xformOrder(UT_XformOrder::SRT), m_groundN(0.0, 1.0, 0.0)
 {
     // Make sure that our offsets are allocated.  Here we allow up to 32
     // parameters, no harm in over allocating.  The definition for this
@@ -445,6 +484,14 @@ SOP_Phenomenon::SOP_Phenomenon(OP_Network *net, const char *name, OP_Operator *o
     // Init some strings
     resetSystemParms.setCapacity(resetSystemParmsN);
     resetVisualizationParms.setCapacity(resetVisualizationParmsN);
+
+    // Domain transforms
+    m_domainXform.identity();
+    m_domainInverseXform.identity();
+    m_domainNoScaleXform.identity();
+    m_domainNoScaleInverseXform.identity();
+    m_domainOnlyRotXform.identity();
+    m_domainOnlyRotInverseXform.identity();
 
     // Do some fancy stuff
     op->setIconName("DOP_popsolver");
@@ -596,16 +643,17 @@ SOP_Phenomenon::birthParticle(double sampleTime)
     }
 }
 
+/// DEPRECATED
 int
 SOP_Phenomenon::moveParticle(GA_Offset ptoff, const UT_Vector3 &vel, double sampleTime)
 {
     // Update life
-    fpreal32 age = m_age_h.get(ptoff);
-    fpreal32 life = m_life_h.get(ptoff);
-    age += m_tinc;
-    m_age_h.set(ptoff, age); // Store back in point
-    if (age >= life)
-        return 0;               // The particle should die!
+    //fpreal32 age = m_age_h.get(ptoff);
+    //fpreal32 life = m_life_h.get(ptoff);
+    //age += m_tinc;
+    //m_age_h.set(ptoff, age); // Store back in point
+    //if (age >= life)
+        //return 0;               // The particle should die!
 
 
     // Update vel
@@ -698,10 +746,21 @@ SOP_Phenomenon::timeStep(double sampleTime)
     // TODO: Pass this loop to multithreading
     for (GA_Index i = 0; i < m_pParticleSystem->getNumParticles(); i++)
     {
-        // TODO: Implement events
         GA_Offset ptOffset = m_pParticleSystem->vertexPoint(i);
+        // Update age
+        fpreal32 age = m_age_h.get(ptOffset) + m_tinc;
+        fpreal32 life = m_life_h.get(ptOffset);
+        if (age >= life)
+        {
+            //m_age_h.set(ptOffset, age);
+            m_pParticleSystem->deadParticle(i); // The particle should die!
+            continue;
+        }
+        // TODO: Implement events
         UT_Vector3		vel =  m_v_h.get(ptOffset);
+        UT_Vector3		pos =  gdp->getPos3(ptOffset);
         UT_Vector3      force;
+
         //
         // Update forces and velocities from fields
         //
@@ -712,8 +771,7 @@ SOP_Phenomenon::timeStep(double sampleTime)
         //
         // Advect particles
         //
-        if (!moveParticle(ptOffset, vel, sampleTime))
-            m_pParticleSystem->deadParticle(i);
+        pos += m_tinc * vel;
 
         //
         // Fix velocities and positions for collisions
@@ -721,12 +779,23 @@ SOP_Phenomenon::timeStep(double sampleTime)
         bool hasCollided = false; // Is already collided with something
         // Ground
         if(!hasCollided && m_useground_prm && 
-                solveGroundCollision(ptOffset, m_groundheight_prm, vel))
+                solveGroundCollision(pos, vel, m_groundheight_prm))
         {
             hasCollided = true;
         }
         // Domain
+        if(!hasCollided && m_usedomain_prm && solveDomainCollision(pos, vel))
+        {
+            hasCollided = true;
+        }
         // Collision volumes
+
+        //
+        // Update attributes
+        //
+        m_age_h.set(ptOffset, age);
+        m_v_h.set(ptOffset, vel);
+        gdp->setPos3(ptOffset, pos);
     }
 
     //
@@ -831,8 +900,33 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
         m_timer = new Profile();
     }
 
-
-
+    // Get domain transforms
+    if(m_usedomain_prm)
+    {
+        m_domainXform.identity();
+        m_domainInverseXform.identity();
+        m_domainNoScaleXform.identity();
+        m_domainNoScaleInverseXform.identity();
+        m_domainOnlyRotXform.identity();
+        m_domainOnlyRotInverseXform.identity();
+        m_domainXform.xform(m_xformOrder, 
+                m_domaincenter_prm[0], m_domaincenter_prm[1],m_domaincenter_prm[2],
+                m_domainrotate_prm[0], m_domainrotate_prm[1],m_domainrotate_prm[2],
+                m_domainsize_prm[0], m_domainsize_prm[1],m_domainsize_prm[2]);
+        m_domainXform.invert(m_domainInverseXform);
+        //m_domainInverseXform = m_domainXform;
+        //m_domainInverseXform.invert();
+        m_domainNoScaleXform.xform(m_xformOrder, 
+                m_domaincenter_prm[0], m_domaincenter_prm[1],m_domaincenter_prm[2],
+                m_domainrotate_prm[0], m_domainrotate_prm[1],m_domainrotate_prm[2],
+                1.0, 1.0, 1.0);
+        m_domainNoScaleXform.invert(m_domainNoScaleInverseXform);
+        m_domainOnlyRotXform.xform(m_xformOrder, 
+                0.0, 0.0, 0.0,
+                m_domainrotate_prm[0], m_domainrotate_prm[1],m_domainrotate_prm[2],
+                1.0, 1.0, 1.0);
+        m_domainOnlyRotXform.invert(m_domainOnlyRotInverseXform);
+    }
 
     //
     // Init particle system or solve it
@@ -1068,6 +1162,9 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
 OP_ERROR	
 SOP_Phenomenon::cookMyGuide1(OP_Context &context)
 {
+//#ifdef DEBUG
+    //cout << "Init cook guide 1 ..." << endl;
+//#endif
     // Init guide geo
     if (lockInputs(context) >= UT_ERROR_ABORT) return error();
     //float now = context.getTime();
@@ -1076,29 +1173,9 @@ SOP_Phenomenon::cookMyGuide1(OP_Context &context)
     // Build guide geo
     if(m_enableguides_prm)
     {
-        /*
-           GOP_Manager manager;
-           GA_PrimitiveGroup *prmgrp = 0;
-           const char *pattern = "*";
-           cout << "Number of pts:" << gdp->getNumPoints() << endl;
-        //prmgrp = manager.parsePrimitiveGroupsCopy(pattern, gdp, 1, 0, false, true);
-        prmgrp = manager.createPrimitiveGroup(*gdp, "adhoc", true);
-        if (!prmgrp)
-        {
-        addWarning(SOP_ERR_UNMATCHED_GROUP_PATTERN, "Cant create groups for domain guide geo");
-        return error();
-        }
-        //GA_ElementGroup *grp = new GA_ElementGroup(gdp->getPrimitiveRange());
-        prmgrp->addRange(gdp->getPrimitiveRange());
-        cout << "Prims in grp:" << prmgrp->entries() << endl;
-        */
-
-        //myGuide1->buildDomain(gdp, prmgrp, 0, 0, 0, 0, 0, 10, 5, 5, 10, 5, 5);
         UT_BoundingBox srcBBox;
         gdp->getBBox(&srcBBox);
-        //myGuide1->cube(srcBBox.xmin(), srcBBox.xmax(), srcBBox.ymin(), srcBBox.ymax(), 
-        //srcBBox.zmin(), srcBBox.zmax());
-        myGuide1->meshCube(3, 3, 3, srcBBox.xmin(), srcBBox.xmax(), srcBBox.ymin(), srcBBox.ymax(), 
+        myGuide1->meshCube(2, 2, 2, srcBBox.xmin(), srcBBox.xmax(), srcBBox.ymin(), srcBBox.ymax(), 
                 srcBBox.zmin(), srcBBox.zmax());
     }
 
@@ -1110,8 +1187,10 @@ SOP_Phenomenon::cookMyGuide1(OP_Context &context)
 OP_ERROR	
 SOP_Phenomenon::cookMyGuide2(OP_Context &context)
 {
-    UT_Matrix4 xform;
-    UT_XformOrder order(UT_XformOrder::SRT);
+//#ifdef DEBUG
+    //cout << "Init cook guide 2 ..." << endl;
+//#endif
+    //UT_Matrix4 xform;
     // Init guide geo
     if (lockInputs(context) >= UT_ERROR_ABORT) return error();
     //float now = context.getTime();
@@ -1129,15 +1208,21 @@ SOP_Phenomenon::cookMyGuide2(OP_Context &context)
         if(m_usedomain_prm)
         {
             GU_Detail domain;
-            GU_PrimMesh *mesh = domain.meshCube(m_domaindiv_prm, m_domaindiv_prm, m_domaindiv_prm);
-            int a, b;
-            a = b = 0;
-            mesh->cutU(0.25, 0.75, a, b, 0);
-            xform.identity();
-            xform.xform(order, m_domaincenter_prm[0], m_domaincenter_prm[1], m_domaincenter_prm[2],
-                    m_domainrotate_prm[0], m_domainrotate_prm[1], m_domainrotate_prm[2],
-                    m_domainsize_prm[0], m_domainsize_prm[1], m_domainsize_prm[2]);
-            domain.transform(xform);
+            domain.meshCube(m_domaindiv_prm, m_domaindiv_prm, m_domaindiv_prm);
+            if(!m_domainx_prm)
+                domain.destroyPrimitiveIndex(4);
+            if(!m_domainnegx_prm)
+                domain.destroyPrimitiveIndex(5);
+            if(!m_domainy_prm)
+                domain.destroyPrimitiveIndex(2);
+            if(!m_domainnegy_prm)
+                domain.destroyPrimitiveIndex(3);
+            if(!m_domainz_prm)
+                domain.destroyPrimitiveIndex(0);
+            if(!m_domainnegz_prm)
+                domain.destroyPrimitiveIndex(1);
+
+            domain.transform(m_domainXform);
             myGuide2->merge(domain);
         }
     }
@@ -1210,6 +1295,8 @@ SOP_Phenomenon::updateParametersValues (double now)
     m_useground_prm       = evalInt("useground", 0, 0);
     m_groundheight_prm    = evalFloat("groundheight", 0, now);
     m_groundbehaviour_prm = evalInt("groundbehaviour", 0, 0);
+    m_groundbounciness_prm    = evalFloat("groundbounciness", 0, now);
+    m_groundfriction_prm    = 1 - evalFloat("groundfriction", 0, now);
     m_usedomain_prm       = evalInt("usedomain", 0, 0);
     m_domaincenter_prm[0] = evalFloat("domaincenter", 0, now);
     m_domaincenter_prm[1] = evalFloat("domaincenter", 1, now);
@@ -1220,7 +1307,15 @@ SOP_Phenomenon::updateParametersValues (double now)
     m_domainsize_prm[0]   = evalFloat("domainsize", 0, now);
     m_domainsize_prm[1]   = evalFloat("domainsize", 1, now);
     m_domainsize_prm[2]   = evalFloat("domainsize", 2, now);
+    m_domainx_prm         = evalInt("domainx", 0, 0);
+    m_domainnegx_prm      = evalInt("domainnegx", 0, 0);
+    m_domainy_prm         = evalInt("domainy", 0, 0);
+    m_domainnegy_prm      = evalInt("domainnegy", 0, 0);
+    m_domainz_prm         = evalInt("domainz", 0, 0);
+    m_domainnegz_prm      = evalInt("domainnegz", 0, 0);
     m_domainbehaviour_prm = evalInt("domainbehaviour", 0, 0);
+    m_domainbounciness_prm    = evalFloat("domainbounciness", 0, now);
+    m_domainfriction_prm    = 1 - evalFloat("domainfriction", 0, now);
     // Solver
     m_seed_prm         = evalInt("seed", 0, 0);
     m_maxparticles_prm = evalInt("maxparticles", 0, 0);
@@ -1252,16 +1347,20 @@ SOP_Phenomenon::isGdpCorrectlyInitialised ()
 
 
 bool 
-SOP_Phenomenon::solveGroundCollision (const GA_Offset ptOffset, const float groundHeight, UT_Vector3 &vel)
+SOP_Phenomenon::solveGroundCollision (UT_Vector3 &pos, UT_Vector3 &vel, const float groundHeight)
 {
-    UT_Vector3 pos = gdp->getPos3(ptOffset);
     if(pos(1) < groundHeight)
     {
         // Update vel and pos
-        vel = vel.length() * reflectVector(vel, UT_Vector3(0.0, 1.0, 0.0));
+        //vel = vel.length() * reflectVector(vel, m_groundN);
+            // TODO: Para implementar la friccion y el bounciness:
+            // Bounciness sera un multiplicador a la componente norma lde la
+            // velocidad de salida del rebote.
+            // Friccion sera un multiplicador total a la velocidad de la
+            // particula, es decir lo que tengo ahora como bounciness
+        // FIXME: El modelo de fricion y bounciness aun no funciona bien
+        vel = m_groundfriction_prm * vel.length() * reflectVector(vel, m_groundN) * (m_groundbounciness_prm * m_groundN);
         pos(1) = groundHeight;
-        gdp->setPos3(ptOffset, pos);
-        m_v_h.set(ptOffset, vel);
         return true;
     }
     else
@@ -1270,10 +1369,76 @@ SOP_Phenomenon::solveGroundCollision (const GA_Offset ptOffset, const float grou
     return false;
 }
 
+bool 
+SOP_Phenomenon::solveDomainCollision (UT_Vector3 &pos, UT_Vector3 &vel)
+{
+    // TODO: Look if it is possible to improve collisions calculations here
+    // TODO: Implementar bounciness y friccion
+    UT_Vector3 inDomainPos(pos * m_domainNoScaleInverseXform);
+    UT_Vector3 inDomainVel(pos * m_domainOnlyRotInverseXform);
+    // X
+    if(m_domainnegx_prm && inDomainPos(0) < -(m_domainsize_prm[0] * 0.5))
+    {
+        vel = vel.length() * 
+            (reflectVector(vel, UT_Vector3(1.0, 0.0, 0.0) * m_domainOnlyRotXform));
+        inDomainPos(0) = -(m_domainsize_prm[0] * 0.5);
+        pos = inDomainPos * m_domainNoScaleXform;
+        return true;
+    }
+    else if(m_domainx_prm && inDomainPos(0) > (m_domainsize_prm[0] * 0.5))
+    {
+        vel = vel.length() * 
+            (reflectVector(vel, UT_Vector3(-1.0, 0.0, 0.0) * m_domainOnlyRotXform));
+        inDomainPos(0) = m_domainsize_prm[0] * 0.5;
+        pos = inDomainPos * m_domainNoScaleXform;
+        return true;
+    }
+    // Y}
+    else if(m_domainnegy_prm && inDomainPos(1) < -(m_domainsize_prm[1] * 0.5))
+    {
+        vel = vel.length() * 
+            (reflectVector(vel, UT_Vector3(0.0, 1.0, 0.0) * m_domainOnlyRotXform));
+        inDomainPos(1) = -(m_domainsize_prm[1] * 0.5);
+        pos = inDomainPos * m_domainNoScaleXform;
+        return true;
+    }
+    else if(m_domainy_prm && inDomainPos(1) > (m_domainsize_prm[1] * 0.5))
+    {
+        vel = vel.length() * 
+            (reflectVector(vel, UT_Vector3(0.0, -1.0, 0.0) * m_domainOnlyRotXform));
+        inDomainPos(1) = m_domainsize_prm[1] * 0.5;
+        pos = inDomainPos * m_domainNoScaleXform;
+        return true;
+    }
+    // Z
+    else if(m_domainnegz_prm && inDomainPos(2) < -(m_domainsize_prm[2] * 0.5))
+    {
+        vel = vel.length() * 
+            (reflectVector(vel, UT_Vector3(0.0, 0.0, 1.0) * m_domainOnlyRotXform));
+        inDomainPos(2) = -(m_domainsize_prm[2] * 0.5);
+        pos = inDomainPos * m_domainNoScaleXform;
+        return true;
+    }
+    else if(m_domainz_prm && inDomainPos(2) > (m_domainsize_prm[2] * 0.5))
+    {
+        vel = vel.length() * 
+            (reflectVector(vel, UT_Vector3(0.0, 0.0, -1.0) * m_domainOnlyRotXform));
+        inDomainPos(2) = m_domainsize_prm[2] * 0.5;
+        pos = inDomainPos * m_domainNoScaleXform;
+        return true;
+    }
+    else
+    {
+        return false;
+    }
+
+    return false;
+}
 
 UT_Vector3 
 SOP_Phenomenon::reflectVector (const UT_Vector3 &incident, const UT_Vector3 &normal)
 {
+    // TODO: look if it is possible to improve this using vector math, VMath.h
     UT_Vector3 nI(incident);
     nI.normalize();
     UT_Vector3 nN(normal);
