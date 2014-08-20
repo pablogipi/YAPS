@@ -119,6 +119,7 @@ PRM_Name
 SOP_Phenomenon::m_solver_names[] = {
     PRM_Name("seed",	    "Seed"),
     PRM_Name("maxparticles","Max # of Particles"),
+    PRM_Name("goalvel","Goal Velocity"),
     PRM_Name("debug","Debug"),
 };
 
@@ -174,7 +175,7 @@ SOP_Phenomenon::m_simSwitcherDefaults[] = {
     PRM_Default(0, "FIELDS"), 
     PRM_Default(20, "SIMULATION"), 
     PRM_Default(0, "ATTRIBUTES"), 
-    PRM_Default(3, "SOLVER"), 
+    PRM_Default(4, "SOLVER"), 
     PRM_Default(4, "VISUALIZATION"), 
 };
 
@@ -321,6 +322,7 @@ const char  *SOP_Phenomenon::m_domainfriction_help = "Friction between particles
 // Solver tab
 const char  *SOP_Phenomenon::m_substeps_help = "Simulation steps per frame. More than 1 will perform oversampling, more samples per frame";
 const char  *SOP_Phenomenon::m_maxparticles_help = "Controls the maximum number of particles that can exist in the simulation at any given moment. A value of 0 means particles can always be birthed.";
+const char  *SOP_Phenomenon::m_goalvel_help = "Bounciness and friction will affect velocities until it is smaller than this value";
 const char  *SOP_Phenomenon::m_debug_help = "Output useful information to the console. Different levels of verbosity useful to debug simulations.";
 // Visualization tab
 const char  *SOP_Phenomenon::m_enableguides_help = "Enable guides geometry, like particles bbox, ground, domain, etc ...";
@@ -391,7 +393,8 @@ SOP_Phenomenon::myTemplateList[] = {
     // Solver parameters
         PRM_Template(PRM_INT,           1, &m_solver_names[0],  PRMzeroDefaults, 0, 0,0, 0, 1, m_seed_help, 0), // Seed
         PRM_Template(PRM_INT,           1, &m_solver_names[1],  PRMzeroDefaults,  0, &m_maxparticles_range, 0, 0, 1, m_maxparticles_help, 0), // Max # of particles
-        PRM_Template(PRM_ORD_E,         1, &m_solver_names[2],  PRMzeroDefaults,  &m_debug_menu, &m_maxparticles_range, 0, 0, 1, m_debug_help, 0), // Debug
+        PRM_Template(PRM_FLT,           1, &m_solver_names[2],  PRMpointOneDefaults,  0, &PRMtoleranceRange, 0, 0, 1, m_goalvel_help, 0), // Goal velocity
+        PRM_Template(PRM_ORD_E,         1, &m_solver_names[3],  PRMzeroDefaults,  &m_debug_menu, &m_maxparticles_range, 0, 0, 1, m_debug_help, 0), // Debug
     // Attributes tab
         // CVEX parameters
     // Visualization parameters
@@ -1319,6 +1322,7 @@ SOP_Phenomenon::updateParametersValues (double now)
     // Solver
     m_seed_prm         = evalInt("seed", 0, 0);
     m_maxparticles_prm = evalInt("maxparticles", 0, 0);
+    m_goalvel_prm    = evalFloat("goalvel", 0, now);
     m_debug_prm        = evalInt("debug", 0, 0);
     // CVEX
     // Visualization
@@ -1352,14 +1356,7 @@ SOP_Phenomenon::solveGroundCollision (UT_Vector3 &pos, UT_Vector3 &vel, const fl
     if(pos(1) < groundHeight)
     {
         // Update vel and pos
-        //vel = vel.length() * reflectVector(vel, m_groundN);
-            // TODO: Para implementar la friccion y el bounciness:
-            // Bounciness sera un multiplicador a la componente norma lde la
-            // velocidad de salida del rebote.
-            // Friccion sera un multiplicador total a la velocidad de la
-            // particula, es decir lo que tengo ahora como bounciness
-        // FIXME: El modelo de fricion y bounciness aun no funciona bien
-        vel = m_groundfriction_prm * vel.length() * reflectVector(vel, m_groundN) * (m_groundbounciness_prm * m_groundN);
+        solveCollisionVel(vel, m_groundN, m_groundbounciness_prm, m_groundfriction_prm, m_goalvel_prm);
         pos(1) = groundHeight;
         return true;
     }
@@ -1372,67 +1369,68 @@ SOP_Phenomenon::solveGroundCollision (UT_Vector3 &pos, UT_Vector3 &vel, const fl
 bool 
 SOP_Phenomenon::solveDomainCollision (UT_Vector3 &pos, UT_Vector3 &vel)
 {
-    // TODO: Look if it is possible to improve collisions calculations here
-    // TODO: Implementar bounciness y friccion
     UT_Vector3 inDomainPos(pos * m_domainNoScaleInverseXform);
     UT_Vector3 inDomainVel(pos * m_domainOnlyRotInverseXform);
+    bool collided = false;
     // X
     if(m_domainnegx_prm && inDomainPos(0) < -(m_domainsize_prm[0] * 0.5))
     {
-        vel = vel.length() * 
-            (reflectVector(vel, UT_Vector3(1.0, 0.0, 0.0) * m_domainOnlyRotXform));
+        //cout << "X col" << endl;
+        solveCollisionVel(vel, UT_Vector3(1.0, 0.0, 0.0) * m_domainOnlyRotXform, m_domainbounciness_prm, 
+                m_domainfriction_prm, m_goalvel_prm);
         inDomainPos(0) = -(m_domainsize_prm[0] * 0.5);
         pos = inDomainPos * m_domainNoScaleXform;
-        return true;
+        collided = true;
     }
-    else if(m_domainx_prm && inDomainPos(0) > (m_domainsize_prm[0] * 0.5))
+    if(m_domainx_prm && inDomainPos(0) > (m_domainsize_prm[0] * 0.5))
     {
-        vel = vel.length() * 
-            (reflectVector(vel, UT_Vector3(-1.0, 0.0, 0.0) * m_domainOnlyRotXform));
+        //cout << "-X col" << endl;
+        solveCollisionVel(vel, UT_Vector3(-1.0, 0.0, 0.0) * m_domainOnlyRotXform, m_domainbounciness_prm, 
+                m_domainfriction_prm, m_goalvel_prm);
         inDomainPos(0) = m_domainsize_prm[0] * 0.5;
         pos = inDomainPos * m_domainNoScaleXform;
-        return true;
+        collided = true;
     }
-    // Y}
-    else if(m_domainnegy_prm && inDomainPos(1) < -(m_domainsize_prm[1] * 0.5))
+    // Y
+    if(m_domainnegy_prm && inDomainPos(1) < -(m_domainsize_prm[1] * 0.5))
     {
-        vel = vel.length() * 
-            (reflectVector(vel, UT_Vector3(0.0, 1.0, 0.0) * m_domainOnlyRotXform));
+        //cout << "Y col" << endl;
+        solveCollisionVel(vel, UT_Vector3(0.0, 1.0, 0.0) * m_domainOnlyRotXform, m_domainbounciness_prm, 
+                m_domainfriction_prm, m_goalvel_prm);
         inDomainPos(1) = -(m_domainsize_prm[1] * 0.5);
         pos = inDomainPos * m_domainNoScaleXform;
-        return true;
+        collided = true;
     }
-    else if(m_domainy_prm && inDomainPos(1) > (m_domainsize_prm[1] * 0.5))
+    if(m_domainy_prm && inDomainPos(1) > (m_domainsize_prm[1] * 0.5))
     {
-        vel = vel.length() * 
-            (reflectVector(vel, UT_Vector3(0.0, -1.0, 0.0) * m_domainOnlyRotXform));
+        //cout << "-Y col" << endl;
+        solveCollisionVel(vel, UT_Vector3(0.0, -1.0, 0.0) * m_domainOnlyRotXform, m_domainbounciness_prm, 
+                m_domainfriction_prm, m_goalvel_prm);
         inDomainPos(1) = m_domainsize_prm[1] * 0.5;
         pos = inDomainPos * m_domainNoScaleXform;
-        return true;
+        collided = true;
     }
     // Z
-    else if(m_domainnegz_prm && inDomainPos(2) < -(m_domainsize_prm[2] * 0.5))
+    if(m_domainnegz_prm && inDomainPos(2) < -(m_domainsize_prm[2] * 0.5))
     {
-        vel = vel.length() * 
-            (reflectVector(vel, UT_Vector3(0.0, 0.0, 1.0) * m_domainOnlyRotXform));
+        //cout << "Z col" << endl;
+        solveCollisionVel(vel, UT_Vector3(0.0, 0.0, 1.0) * m_domainOnlyRotXform, m_domainbounciness_prm, 
+                m_domainfriction_prm, m_goalvel_prm);
         inDomainPos(2) = -(m_domainsize_prm[2] * 0.5);
         pos = inDomainPos * m_domainNoScaleXform;
-        return true;
+        collided = true;
     }
-    else if(m_domainz_prm && inDomainPos(2) > (m_domainsize_prm[2] * 0.5))
+    if(m_domainz_prm && inDomainPos(2) > (m_domainsize_prm[2] * 0.5))
     {
-        vel = vel.length() * 
-            (reflectVector(vel, UT_Vector3(0.0, 0.0, -1.0) * m_domainOnlyRotXform));
+        //cout << "-Z col" << endl;
+        solveCollisionVel(vel, UT_Vector3(0.0, 0.0, -1.0) * m_domainOnlyRotXform, m_domainbounciness_prm, 
+                m_domainfriction_prm, m_goalvel_prm);
         inDomainPos(2) = m_domainsize_prm[2] * 0.5;
         pos = inDomainPos * m_domainNoScaleXform;
-        return true;
-    }
-    else
-    {
-        return false;
+        collided = true;
     }
 
-    return false;
+    return collided;
 }
 
 UT_Vector3 
@@ -1444,4 +1442,18 @@ SOP_Phenomenon::reflectVector (const UT_Vector3 &incident, const UT_Vector3 &nor
     UT_Vector3 nN(normal);
     nN.normalize();
     return nI - (2 * nN * nI.dot(nN));
+}
+
+void 
+SOP_Phenomenon::solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 colN, const fpreal32 bounciness,
+        const fpreal32 friction, const float goalvel)
+{
+    vel = vel.length() * reflectVector(vel, colN);
+    if(vel.length() > goalvel)
+    {
+        // Do bounciness and friction
+        UT_Vector3 vN(colN * vel.dot(colN));
+        vel = ((vel - vN) * friction) + (vN * bounciness);
+    }
+    //vel = (vel - vN)  + vN;
 }

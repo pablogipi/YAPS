@@ -236,7 +236,7 @@ class SOP_Phenomenon : public SOP_Node
         static const char       *m_usedomain_help, *m_domaincenter_help, *m_domainrotate_help, *m_domainsize_help, *m_domainbehaviour_help;
         static const char       *m_domainx_help, *m_domainnegx_help, *m_domainy_help, *m_domainnegy_help, *m_domainz_help, *m_domainnegz_help;
         static const char       *m_groundbounciness_help, *m_groundfriction_help, *m_domainbounciness_help, *m_domainfriction_help;
-        static const char       *m_seed_help, *m_maxparticles_help, *m_debug_help;
+        static const char       *m_seed_help, *m_maxparticles_help, *m_goalvel_help, *m_debug_help;
         static const char       *m_enableguides_help, *m_groundsize_help, *m_grounddiv_help, *m_domaindiv_help;
                       
         static         const char       *resetSystemParmsNames[];
@@ -289,6 +289,7 @@ class SOP_Phenomenon : public SOP_Node
         float                   m_life_prm, m_lifevar_prm, m_inheritvel_prm, m_vel_prm[3], m_var_prm[3], m_gravity_prm[3];
         float                   m_groundheight_prm, m_domaincenter_prm[3], m_domainrotate_prm[3], m_domainsize_prm[3];
         float                   m_groundbounciness_prm, m_groundfriction_prm, m_domainbounciness_prm, m_domainfriction_prm;
+        float                   m_goalvel_prm;
 
         // For profiling
         Profile                 *m_timer; //Simple timer for profiling
@@ -372,6 +373,31 @@ class SOP_Phenomenon : public SOP_Node
             * @return Reflected vector normalized
          */
         UT_Vector3 reflectVector (const UT_Vector3 &incident, const UT_Vector3 &normal);
+
+        /**
+            * @brief Modifies incoming velocity to simulate a collision 
+            *
+            * Simulates collisions calculating a new velocity based on the
+            * incoming vel, collision normals and bounciness and friction
+            * values.
+            * This function modifies the incoming (original) velocity.
+            * Bounciness is a factor to see how much normal velocity is
+            * preserved after collision.
+            * In a similar way friction controls how much tangential velocity is
+            * preserved.
+            * If velocity magnitude is less than goalvel, bounciness and
+            * friction wont be used.
+            *
+            * @param vel is the incoming velocity
+            * @param colN is the collision normal
+            * @param bounciness is the collision material bounciness
+            * @param friction is the collision material friction
+            * @param goalvel velocity threshold to apply bounciness and friction
+            *
+            * @return void
+         */
+        inline void solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 colN, const fpreal32 bounciness,
+                const fpreal32 friction, const float goalvel=0);
 };
 
 #endif
