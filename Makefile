@@ -5,13 +5,11 @@
 OS_NAME := $(shell uname -s)
 
 #SOURCES = SOP_MeshDeformer.cpp pgpPartition.cpp
-#ifeq ($(OS_NAME),Darwin)
-    #DSONAME = SOP_MeshDeformer.dylib   
-#else
-    #DSONAME = SOP_MeshDeformer.so   
-#endif
-
-DSONAME = SOP_Phenomenon.so   
+ifeq ($(OS_NAME),Darwin)
+	DSONAME = SOP_Phenomenon.dylib   
+else
+	DSONAME = SOP_Phenomenon.so   
+endif
 SOURCES = SOP_Phenomenon.cpp
 
 # Use the highest optimization level.

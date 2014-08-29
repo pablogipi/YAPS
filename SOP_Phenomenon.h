@@ -24,6 +24,15 @@
 
 #define BUILDSTAMP ( __DATE__ " " __TIME__ )
 
+#define PI_180      0.017453293
+// TODO: Pass this macro to static function
+#define TO_RAD(deg) deg * PI_180      
+//inline static float TO_RAD(deg)
+//{
+    //return deg * PI_180;
+//}
+
+
 class GEO_ParticleVertex;
 class GEO_PrimParticle;
 class GU_RayIntersect;
@@ -31,15 +40,84 @@ class UT_AutoInterrupt;
 
 using pgp::Profile;
 
-struct resetFlags
+/// Set of flags to control what parts needs a reset 
+struct ResetFlags
 {
     bool system;
     bool visualization;
 
     // struct initializer
-    resetFlags():
+    ResetFlags():
         system(false),
         visualization(false){}
+};
+
+/// Flags for data that needs to be updated 
+struct ParticleUpdateFlags
+{
+};
+
+
+/// State
+/// - moving: particle is in motion, advection and forces are done
+/// - birth: particle has just born at this time
+/// - death: particle age has exceed particle life span.
+/// - stuck: particle is stuck, not affected by advection or forces
+/// - collided: particle has collided at this time
+/// - split: particle has splitted into new particles
+enum State
+{
+    MOVING   = 1,
+    BIRTH    = 2,
+    DEATH    = 4,
+    STUCK    = 8,
+    COLLIDED = 16,
+    SPLITTED = 32
+};
+
+/// Different collisions behaviours
+/// - No collision: no collision detection is done
+/// - Collision are detected but particle motion is not modified
+/// - Kill: particle is killed
+/// - Bounce: motion is modified to simulate a bounce
+/// - Stick: motion is modified to stick particle to collision point
+/// - Split: particle splits into other particles
+enum CollisionBehaviour
+{
+    NOCOLLISION = 0,
+    PASSTHROUGH,
+    KILL,
+    BOUNCE,
+    STICK,
+    SPLIT
+};
+
+/// Axes
+enum Axes
+{
+    _X,
+    X,
+    _Y,
+    Y,
+    _Z,
+    Z
+};
+
+/// Particle properties
+struct ParticleProperties
+{
+    uint id;
+    fpreal32 age;
+    fpreal32 life;
+    UT_Vector3 pos;
+    UT_Vector3 vel;
+    UT_Vector3 force;
+    char state;
+    UT_Vector3 colN;
+
+    ParticleProperties():
+        force(0, 0, 0), state(0), colN(0, 0, 0)
+    {}
 };
 
 class SOP_Phenomenon : public SOP_Node
@@ -118,16 +196,27 @@ class SOP_Phenomenon : public SOP_Node
         double           m_now;             // Current cook time
         double           m_lastCookTime;    // Last cooked time
         uint             m_particleIndexIt;         // Index iterator to add particles id
-        uint             m_seed;            // Sim seed
+        uint             m_seed;            // Sim seed, this change everytime a rand is generated
         float            m_carryOnParticle; // Decimal part of particle generation. Used for time based birth.
-        resetFlags m_parmsdirty; /// Whether or not certain parameters force resets
+        ResetFlags m_parmsdirty; /// Whether or not certain parameters force resets
 
         // Attributes
         GA_ROHandleV3           m_sourcev_h;		// Velocity attrib in source
-        GA_RWHandleV3           m_v_h;	                // My velocity attribute
-        GA_RWHandleF            m_life_h;		// My life attribute
-        GA_RWHandleF            m_age_h;
-        GA_RWHandleI            m_id_h;		        // My id attribute
+        GA_RWHandleV3           m_v_h;	                // My velocity
+        GA_RWHandleF            m_life_h;		// My life
+        GA_RWHandleF            m_age_h;        // My age 
+        GA_RWHandleI            m_id_h;		        // My id
+        GA_RWHandleI            m_state_h;       // My state
+        GA_RWHandleI            m_born_h;		        // Born state
+        GA_RWHandleI            m_dead_h;		        // Death state
+        GA_RWHandleI            m_stuck_h;		        // Stuck state
+        GA_RWHandleI            m_collided_h;		        // Collided state
+        GA_RWHandleI            m_split_h;		        // Split state
+        GA_RWHandleI            m_hascollided_h;		        // Has collided collision attr
+        GA_RWHandleV3           m_colN_h;		        // Collision normal attr
+        GA_RWHandleF            m_speed_h;		        // Speed attr
+
+
 
         static int		        *m_offsets;
 
@@ -207,6 +296,7 @@ class SOP_Phenomenon : public SOP_Node
         static PRM_Default      m_zeroVectorDefaults[];
         static PRM_Default      m_oneVectorDefaults[];
         static PRM_Default      m_simSwitcherDefaults[];
+        static PRM_Default      m_attributesSwitcherDefaults[];
         static PRM_Default      m_emitters_defaults[];
         static PRM_Default      m_colliders_defaults[];
         static PRM_Default      m_fields_defaults[];
@@ -235,8 +325,10 @@ class SOP_Phenomenon : public SOP_Node
         static const char       *m_gravity_help, *m_useground_help, *m_groundheight_help, *m_groundbehaviour_help;
         static const char       *m_usedomain_help, *m_domaincenter_help, *m_domainrotate_help, *m_domainsize_help, *m_domainbehaviour_help;
         static const char       *m_domainx_help, *m_domainnegx_help, *m_domainy_help, *m_domainnegy_help, *m_domainz_help, *m_domainnegz_help;
-        static const char       *m_groundbounciness_help, *m_groundfriction_help, *m_domainbounciness_help, *m_domainfriction_help;
+        static const char       *m_groundroughness_help, *m_groundbounciness_help, *m_groundfriction_help, *m_domainroughness_help, *m_domainbounciness_help, *m_domainfriction_help;
+        static const char       *m_stateattrs_help, *m_collisionattrs_help, *m_speed_help;
         static const char       *m_seed_help, *m_maxparticles_help, *m_goalvel_help, *m_debug_help;
+        static const char       *m_ignoremass_help, *m_mass_help, *m_ignoredrag_help, *m_drag_help;
         static const char       *m_enableguides_help, *m_groundsize_help, *m_grounddiv_help, *m_domaindiv_help;
                       
         static         const char       *resetSystemParmsNames[];
@@ -244,40 +336,12 @@ class SOP_Phenomenon : public SOP_Node
         static         const char       *resetVisualizationParmsNames[];
         static         const uint       resetVisualizationParmsN;
         UT_StringArray resetSystemParms, resetVisualizationParms;
+
         // Disable
         static PRM_Conditional  m_groundsize_disable, m_grounddiv_disable, m_domaindiv_disable;
-        static PRM_Conditional  m_useground_disable, m_usedomain_disable;
-        // Evaluation functions
-        //inline void     GROUP(UT_String         &str) { evalString(str, "group", 0, 0); }
+        static PRM_Conditional  m_useground_disable, m_usedomain_disable, m_usegroundbounce_disable, m_usedomainbounce_disable;
+        static PRM_Conditional m_mass_disable, m_drag_disable;
 
-        // Top layer
-        //inline int		START()                       { return evalInt("start", 0, 0); }
-        //inline int		SUBSTEPS()                    { return evalInt("substeps", 0, 0); }
-        // Emitters
-        //inline bool		RANDOM_EMIT()                 { return evalInt("randomEmit", 0, 0); }
-        //inline int		BIRTH_TYPE()                  { return evalInt("birthType", 0, 0); }
-        //inline int		BIRTH(float           t)      { return evalInt("birth", 0, t); }
-        //inline bool		JUSTBORN()                    { return evalInt("justBornGrp", 0, 0); }
-        //inline float		LIFE(float        t)      { return evalFloat("life", 0, t); }
-        //inline float		LIFE_VAR(float    t)      { return evalFloat("lifevar", 0, t); }
-        //inline float		INHERIT_VEL(float t)      { return evalFloat("inheritvel", 0, t); }
-        //inline float		VELX(float        t)      { return evalFloat("vel", 0, t); }
-        //inline float		VELY(float        t)      { return evalFloat("vel", 1, t); }
-        //inline float		VELZ(float        t)      { return evalFloat("vel", 2, t); }
-        //inline float		VARX(float        t)      { return evalFloat("var", 0, t); }
-        //inline float		VARY(float        t)      { return evalFloat("var", 1, t); }
-        //inline float		VARZ(float        t)      { return evalFloat("var", 2, t); }
-        // Collisions
-        // Fields
-        // Simulation
-        //inline float		GRAVITYX(float          t)      { return evalFloat("gravity", 0, t); }
-        //inline float		GRAVITYY(float          t)      { return evalFloat("gravity", 1, t); }
-        //inline float		GRAVITYZ(float          t)      { return evalFloat("gravity", 2, t); }
-        //Solver
-        //inline int		SEED()                        { return evalInt("seed", 0, 0); }
-        //inline int		MAX_PARTICLES()               { return evalInt("maxparticles", 0, 0); }
-        //CVEX
-        //Visualization
         // Values
         UT_String               m_sourceGrpName_prm;
         bool                    m_justBornGrp_prm, m_randomEmit_prm;
@@ -288,8 +352,9 @@ class SOP_Phenomenon : public SOP_Node
         int                     m_domainy_prm, m_domainnegy_prm, m_domainz_prm, m_domainnegz_prm;
         float                   m_life_prm, m_lifevar_prm, m_inheritvel_prm, m_vel_prm[3], m_var_prm[3], m_gravity_prm[3];
         float                   m_groundheight_prm, m_domaincenter_prm[3], m_domainrotate_prm[3], m_domainsize_prm[3];
-        float                   m_groundbounciness_prm, m_groundfriction_prm, m_domainbounciness_prm, m_domainfriction_prm;
+        float                   m_groundroughness_prm, m_groundbounciness_prm, m_groundfriction_prm, m_domainroughness_prm, m_domainbounciness_prm, m_domainfriction_prm;
         float                   m_goalvel_prm;
+        int                     m_stateattrs_prm, m_collisionattrs_prm, m_speed_prm;
 
         // For profiling
         Profile                 *m_timer; //Simple timer for profiling
@@ -311,7 +376,7 @@ class SOP_Phenomenon : public SOP_Node
             * @return struct with all flags indicating what areas of the
             * operator need to be reset
          */
-        resetFlags updateParametersValues (double now);
+        ResetFlags updateParametersValues (double now);
 
         /**
             * @brief Whether the GDP is correctly initialised 
@@ -328,6 +393,34 @@ class SOP_Phenomenon : public SOP_Node
         bool isGdpCorrectlyInitialised ();
 
         /**
+            * @brief Update particle properties 
+            *
+            * This function is called every time a particle is going to be
+            * processed.
+            * It updates the properties struct using information from particle
+            * attributes or other sources
+            *
+            * @param properties properties struct to modify
+            * @param ptOffset particle offset
+            *
+            * @return void
+         */
+        void updateParticleProperties (ParticleProperties &properties, const GA_Offset ptOffset);
+
+        /**
+            * @brief Update particle attributes 
+            *
+            * This function is called every time a particle has been processed
+            * and the results needs to be dumped into attributes
+            *
+            * @param properties particle properties struct
+            * @param ptOffset particle offset
+            *
+            * @return void
+         */
+        void updateParticleAttributes (const ParticleProperties &properties, const GA_Offset ptOffset);
+
+        /**
             * @brief Solve collisions with simulation ground 
             *
             * Check whether or not particle has collided with simulation ground.
@@ -335,13 +428,12 @@ class SOP_Phenomenon : public SOP_Node
             * particle position.
             * This function updates pos and vel from the parameters
             *
-            * @param pos current position
-            * @param vel current velocity
+            * @param properties particle properties
             * @param groundHeight ground position in Y
             *
             * @return true if collision has happened
          */
-        bool solveGroundCollision (UT_Vector3 &pos, UT_Vector3 &vel, const float groundHeight=0.0);
+        bool solveGroundCollision (ParticleProperties &properties, const float groundHeight=0.0);
 
         /**
             * @brief Solve collisions with simulation domain
@@ -351,15 +443,14 @@ class SOP_Phenomenon : public SOP_Node
             * particle position.
             * This function updates pos and vel from the parameters
             *
-            * @param pos current position
-            * @param vel current velocity
+            * @param properties particle properties
             * @param center domain center
             * @param rot domain rotation, in case is not axis aligned
             * @param size domain dimensions
             *
             * @return true if collision has happened
          */
-        bool solveDomainCollision (UT_Vector3 &pos, UT_Vector3 &vel);
+        bool solveDomainCollision (ParticleProperties &properties);
 
         /**
             * @brief Calculate reflect direction 
@@ -393,11 +484,25 @@ class SOP_Phenomenon : public SOP_Node
             * @param bounciness is the collision material bounciness
             * @param friction is the collision material friction
             * @param goalvel velocity threshold to apply bounciness and friction
+            * @param roughness simulate collision surface roughness adding a
+            * random orientation variance to collisions.
             *
             * @return void
          */
-        inline void solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 colN, const fpreal32 bounciness,
-                const fpreal32 friction, const float goalvel=0);
+        void solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 colN, const fpreal32 bounciness,
+                const fpreal32 friction, const float goalvel=0, const float roughness=0);
+
+        /**
+            * @brief Initialise anything needed to calculate time step 
+            *
+            * Anything that needs to be initilised or reset to calculate current
+            * step.
+            * At the moment this is what is done:
+            * - Clear justBorn group
+            *
+            * @return void
+         */
+        void initTimeStep ();
 };
 
 #endif
