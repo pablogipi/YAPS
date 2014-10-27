@@ -1,0 +1,12 @@
+Makefile
+SOP_Phenomenon.cpp
+SOP_Phenomenon.h
+buildHDKTags.sh
+profile.h
+setup_dev_env_dneg
+setup_dev_env_home
+hip/phenomenonExamples_v001_t04_H13.hip
+scripts/sop/pgp_phenomenon_OnLoaded.hscript
+makedist.sh
+extractdist.sh
+distfiles.txt

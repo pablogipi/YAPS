@@ -6,8 +6,13 @@
 #include <UT/UT_Vector4.h>
 #include <UT/UT_Interrupt.h>
 //#include <UT/UT_AutoInterrupt.h>
+//#include <UT/UT_RandomSequence.h>
+#include <UT/UT_StopWatch.h>
 
 #include <GA/GA_Stat.h>
+#include <GA/GA_AttributeRefMap.h>
+#include <GA/GA_AttributeFilter.h>
+#include <GA/GA_AttributeDict.h>
 
 #include <GU/GU_Detail.h>
 #include <GU/GU_PrimMesh.h>
@@ -15,12 +20,16 @@
 #include <GU/GU_RayIntersect.h>
 
 #include <GEO/GEO_PrimPart.h>
+#include <GEO/GEO_AttributeOwner.h>
 
 #include <GOP/GOP_Manager.h>
 
 #include <PRM/PRM_Include.h>
+#include <PRM/PRM_Parm.h>
+#include <PRM/PRM_SpareData.h>
 
 #include <OP/OP_Director.h>
+#include <OP/OP_CommandManager.h>       
 #include <OP/OP_Operator.h>
 #include <OP/OP_OperatorTable.h>
 #include <OP/OP_Caller.h>
@@ -30,6 +39,7 @@
 #include "profile.h"
 
 using pgp::Profile;
+using pgp::ProfileHDK;
 
 //#define DEBUG 1
 
@@ -41,18 +51,16 @@ newSopOperator(OP_OperatorTable *table)
                 "Phenomenon",
                 SOP_Phenomenon::myConstructor,
                 SOP_Phenomenon::myTemplateList,
-                1,	// Min required sources
+                0,	// Min required sources
                 3,	// Maximum sources
                 0));
-    const char *version =  "0.0.4";
+    const char *version =  "0.0.9";
     cout << endl << endl << "Phenomenon version: " << version << endl;
     cout << "Compiled on: " << BUILDSTAMP << endl;
 }
 
-// Number of parameters:
-const int   SOP_Phenomenon::NUMPARM = 15;
 // Version
-const char  *SOP_Phenomenon::m_version = "0.0.4";
+const char  *SOP_Phenomenon::m_version = "0.0.8";
 
 //
 // Parameters names
@@ -61,7 +69,6 @@ const char  *SOP_Phenomenon::m_version = "0.0.4";
 PRM_Name 
 SOP_Phenomenon::m_names[] = {
     PRM_Name("start",	    "Start Frame"),
-    PRM_Name("substeps",    "Substeps"),
 };
 
 PRM_Name SOP_Phenomenon::m_simSwitcher_names = "sim_switcher";
@@ -69,14 +76,21 @@ PRM_Name SOP_Phenomenon::m_simSwitcher_names = "sim_switcher";
 // Emitter tab
 PRM_Name 
 SOP_Phenomenon::m_emitters_names[] = {
-    PRM_Name("randomEmit",  "Random Emission"),
-    PRM_Name("birthType",   "Birth Type"),
-    PRM_Name("birth",	    "Birth Rate"),
-    PRM_Name("life",        "Life Expectancy"),
-    PRM_Name("lifevar",     "Life Variance"),
-    PRM_Name("inheritvel",  "Inherit Velocity"),
-    PRM_Name("vel",         "Add Velocity"),
-    PRM_Name("var",         "Variance"),
+    PRM_Name("emitters",	    "Emitters"),
+    PRM_Name("enableemitter_#",	    "Enable Emitter"),
+    PRM_Name("emituseinput_#",	    "Use First Input"),
+    PRM_Name("emitsoppath_#",	    "Emitter SOP"),
+    PRM_Name("emittype_#",	    "Emission Type"),
+    PRM_Name("birth_#",	    "Birth Rate"),
+    PRM_Name("emitrandom_#",	    "Random Emission"),
+    PRM_Name("emitattr_#",	    "Emission Attribute"),
+    PRM_Name("life_#",        "Life Expectancy"),
+    PRM_Name("lifevar_#",     "Life Variance"),
+    PRM_Name("inheritvel_#",  "Inherit Velocity"),
+    PRM_Name("vel_#",         "Add Velocity"),
+    PRM_Name("var_#",         "Variance"),
+    PRM_Name("inheritattribs_#",         "Inherit Attributes"),
+    PRM_Name("inheritgroups_#",         "Inherit Groups"),
 };
 
 // Colliders tab
@@ -92,40 +106,46 @@ SOP_Phenomenon::m_fields_names[] = {
 // Simulation tab
 PRM_Name 
 SOP_Phenomenon::m_simulation_names[] = {
-    PRM_Name("gravity",         "Gravity"),
-    PRM_Name("useground",       "Use Ground"),
-    PRM_Name("groundheight",    "Ground Height"),
-    PRM_Name("groundbehaviour", "Collision Behaviour"),
-    PRM_Name("groundroughness", "Roughness"),
+    PRM_Name("gravity",          "Gravity"),
+    PRM_Name("useground",        "Use Ground"),
+    PRM_Name("groundheight",     "Ground Height"),
+    PRM_Name("groundbehaviour",  "Collision Behaviour"),
+    PRM_Name("groundroughness",  "Roughness"),
     PRM_Name("groundbounciness", "Bounciness"),
-    PRM_Name("groundfriction", "Friction"),
-    PRM_Name("usedomain",       "Use Domain"),
-    PRM_Name("domaincenter",    "Center"),
-    PRM_Name("domainrotate",    "Rotate"),
-    PRM_Name("domainsize",      "Size"),
-    PRM_Name("domainx",         "+X"),
-    PRM_Name("domainnegx",      "-X"),
-    PRM_Name("domainy",         "+Y"),
-    PRM_Name("domainnegy",      "-Y"),
-    PRM_Name("domainz",         "+Z"),
-    PRM_Name("domainnegz",      "-Z"),
-    PRM_Name("domainbehaviour", "Collision Behaviour"),
-    PRM_Name("domainroughness", "Roughness"),
+    PRM_Name("groundfriction",   "Friction"),
+    PRM_Name("usedomain",        "Use Domain"),
+    PRM_Name("domaincenter",     "Center"),
+    PRM_Name("domainrotate",     "Rotate"),
+    PRM_Name("domainsize",       "Size"),
+    PRM_Name("domainx",          "+X"),
+    PRM_Name("domainnegx",       "-X"),
+    PRM_Name("domainy",          "+Y"),
+    PRM_Name("domainnegy",       "-Y"),
+    PRM_Name("domainz",          "+Z"),
+    PRM_Name("domainnegz",       "-Z"),
+    PRM_Name("domainbehaviour",  "Collision Behaviour"),
+    PRM_Name("domainroughness",  "Roughness"),
     PRM_Name("domainbounciness", "Bounciness"),
-    PRM_Name("domainfriction", "Friction"),
+    PRM_Name("domainfriction",   "Friction"),
 };
 
 // Solver tab
 PRM_Name 
 SOP_Phenomenon::m_solver_names[] = {
-    PRM_Name("seed",         "Seed"),
-    PRM_Name("ignoremass",   "Ignore Mass"),
-    PRM_Name("mass",         "Mass"),
-    PRM_Name("ignoredrag",   "Ignore Drag"),
-    PRM_Name("drag",         "Drag"),
-    PRM_Name("goalvel",      "Goal Velocity"),
-    PRM_Name("maxparticles", "Max # of Particles"),
-    PRM_Name("debug",        "Debug"),
+    PRM_Name("substeps",    "Substeps"),
+    PRM_Name("seed",           "Seed"),
+    PRM_Name("ignoremass",     "Ignore Mass"),
+    PRM_Name("mass",           "Mass"),
+    PRM_Name("ignoredrag",     "Ignore Drag"),
+    PRM_Name("drag",           "Drag"),
+    PRM_Name("goalvel",        "Goal Velocity"),
+    PRM_Name("maxparticles",   "Max # of Particles"),
+    PRM_Name("createpartprim", "Create Particle System Primitive"),
+    PRM_Name("nomulti",        "Disable Multi Threading"),
+    PRM_Name("debug",          "Debug"),
+    PRM_Name("outputoutliner",          "Output Simulation Outliner"),
+    PRM_Name("showoutliner",          "Show Simulation Outliner"),
+    PRM_Name("outputprofile",          "Output Simulation Profile"),
 };
 
 // Attributes tab
@@ -135,7 +155,9 @@ SOP_Phenomenon::m_attributes_names[] = {
     PRM_Name("stateattrs",             "State Attributes"),
     PRM_Name("collisionattrs",         "Collisions Attributes"),
     PRM_Name("speed",                  "Speed"),
-    PRM_Name("justBornGrp", "Just Born Group"),
+    PRM_Name("justborngrp",            "Just Born Group"),
+    PRM_Name("emittersgrp",            "Emitters Groups"),
+    PRM_Name("emittersgrpprefix",      "Emitters Groups Prefix"),
 };
     // CVEX tab
     PRM_Name 
@@ -145,10 +167,16 @@ SOP_Phenomenon::m_attributes_names[] = {
 // Visualization tab
 PRM_Name 
 SOP_Phenomenon::m_visualization_names[] = {
-    PRM_Name("enableguides", "Enable Guides"),
-    PRM_Name("groundsize",   "Ground Size"),
-    PRM_Name("grounddiv",    "Ground Divisions"),
-    PRM_Name("domaindiv",    "Domain Divisions"),
+    PRM_Name("enableguides",       "Enable Guides"),
+    PRM_Name("groundsize",         "Ground Size"),
+    PRM_Name("grounddiv",          "Ground Divisions"),
+    PRM_Name("domaindiv",          "Domain Divisions"),
+    PRM_Name("enableprevclr",      "Preview Color"),
+    PRM_Name("prevclrattr",        "Preview Attribute"),
+    PRM_Name("prevclrcustomattr",  "Custom Attribute"),
+    PRM_Name("prevclrattrremap",   "Remap Min/Max Attribute"),
+    PRM_Name("prevclrramppresets", "Ramp Presets"),
+    PRM_Name("prevclrramp",        "Preview Color Ramp"),
 };
 
 //
@@ -172,6 +200,18 @@ SOP_Phenomenon::m_oneVectorDefaults[3] = {
 };
 
 PRM_Default 
+SOP_Phenomenon::m_zeroPairDefaults[2] = {
+    PRM_Default(0, ""), 
+    PRM_Default(0, ""), 
+};
+
+PRM_Default 
+SOP_Phenomenon::m_zeroOnePairDefaults[2] = {
+    PRM_Default(0, ""), 
+    PRM_Default(1, ""), 
+};
+
+PRM_Default 
 SOP_Phenomenon::m_defaults[] = {
     PRM_Default(1, "$FSTART"), // Start frame
 };
@@ -180,20 +220,20 @@ SOP_Phenomenon::m_defaults[] = {
 // Number of parms per tab / Name
 PRM_Default 
 SOP_Phenomenon::m_simSwitcherDefaults[] = {
-    PRM_Default(8, "EMITTERS"), 
+    PRM_Default(1, "EMITTERS"), 
     PRM_Default(0, "COLLIDERS"), 
     PRM_Default(0, "FIELDS"), 
     PRM_Default(22, "SIMULATION"), 
     PRM_Default(1, "ATTRIBUTES"), 
-    PRM_Default(8, "SOLVER"), 
-    PRM_Default(4, "VISUALIZATION"), 
+    PRM_Default(14, "SOLVER"), 
+    PRM_Default(10, "VISUALIZATION"), 
 };
 
 // Emitter tab
 PRM_Default 
 SOP_Phenomenon::m_emitters_defaults[] = {
-    PRM_Default(0, ""), PRM_Default(0, ""), PRM_Default(0, ""), // Add velocity
-    PRM_Default(0, ""), PRM_Default(0, ""), PRM_Default(0, ""), // Variance
+    PRM_Default(0, "*"), // Inherit attributes
+    PRM_Default(0, ""), // Emitter attribute
 };
 
 // Colliders tab
@@ -221,12 +261,13 @@ SOP_Phenomenon::m_solver_defaults[] = {
 // Attributes tab
 PRM_Default 
 SOP_Phenomenon::m_attributes_defaults[] = {
+    PRM_Default(0, "emitter_"), // Inherit attributes
 };
 
 PRM_Default 
 SOP_Phenomenon::m_attributesSwitcherDefaults[] = {
     PRM_Default(3, "Attributes"), 
-    PRM_Default(1, "Groups"), 
+    PRM_Default(3, "Groups"), 
     PRM_Default(0, "CVEX"), 
 };
     // CVEX tab
@@ -237,6 +278,9 @@ SOP_Phenomenon::m_attributesSwitcherDefaults[] = {
 // Visualization tab
 PRM_Default 
 SOP_Phenomenon::m_visualization_defaults[] = {
+    PRM_Default(0, ""), // Preview attribute
+    PRM_Default(0, ""), // Remap min
+    PRM_Default(10, ""), // Remap max
 };
 
 //
@@ -256,16 +300,16 @@ SOP_Phenomenon::m_maxparticles_range = PRM_Range(PRM_RANGE_RESTRICTED, 0, PRM_RA
 //
 // Parameters menus
 //
-// Birth type
+// emit type
 PRM_Item
-SOP_Phenomenon::m_birthType_menu_items[] = {
-    PRM_Item("0",   "Birth per second"),
-    PRM_Item("1",   "Birth per frame"),
+SOP_Phenomenon::m_emittype_menu_items[] = {
+    PRM_Item("0",   "From Points"),
+    PRM_Item("1",   "All Points"),
     PRM_Item(0),
 };
 PRM_ChoiceList
-SOP_Phenomenon::m_birthType_menu = PRM_ChoiceList((PRM_ChoiceListType)
-        (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_birthType_menu_items);
+SOP_Phenomenon::m_emittype_menu = PRM_ChoiceList((PRM_ChoiceListType)
+        (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_emittype_menu_items);
 
 // debug
 PRM_Item
@@ -274,7 +318,6 @@ SOP_Phenomenon::m_debug_menu_items[] = {
     PRM_Item("1",   "Basic Simulation Info"),
     PRM_Item("2",   "Advanced Info"),
     PRM_Item("3",   "Debug"),
-    PRM_Item("4",   "Profile"),
     PRM_Item(0),
 };
 PRM_ChoiceList
@@ -296,66 +339,346 @@ PRM_ChoiceList
 SOP_Phenomenon::m_collisionbehaviour_menu = PRM_ChoiceList((PRM_ChoiceListType)
         (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_collisionbehaviour_menu_items);
 
+// Preview color attr
+PRM_Item
+SOP_Phenomenon::m_prevclrattr_menu_items[] = {
+    PRM_Item("0",   "Speed"),
+    PRM_Item("1",   "Age"),
+    PRM_Item("2",   "Age Normalized"),
+    PRM_Item("3",   "Velocity"),
+    PRM_Item("4",   "Acceleration"),
+    PRM_Item("5",   "Collision"),
+    PRM_Item("6",   "Custom"),
+    PRM_Item(0),
+};
+PRM_ChoiceList
+SOP_Phenomenon::m_prevclrattr_menu = PRM_ChoiceList((PRM_ChoiceListType)
+        (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_prevclrattr_menu_items);
+
+// Preview color attr
+PRM_Item
+SOP_Phenomenon::m_prevclrramppresets_menu_items[] = {
+    PRM_Item("0",   "Blue To White"),
+    PRM_Item("1",   "Infra-Red"),
+    PRM_Item("2",   "White To Red"),
+    PRM_Item("3",   "Grayscale"),
+    PRM_Item("4",   "Black Body"),
+    PRM_Item("5",   "Two Tone"),
+    PRM_Item(0),
+};
+PRM_ChoiceList
+SOP_Phenomenon::m_prevclrramppresets_menu = PRM_ChoiceList((PRM_ChoiceListType)
+        (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_prevclrramppresets_menu_items);
+
+// Point attributes list
+/*
+ *static void
+ *buildPointAttribMenu(void *data, PRM_Name *entries, int size,
+ *        const PRM_SpareData *spare, const PRM_Parm *parm) 
+ *{
+ *    SOP_Phenomenon *sop = (SOP_Phenomenon *)data;
+ *    const int         input = 0; // input from which to obtain attribs
+ *    cout << "Entries: " << size << endl;
+ *    cout << "Test token: " << entries[2].getLabel() << endl;
+ *    cout << "Test token: " << entries[100].getLabel() << endl;
+ *
+ *    if (sop) {
+ *        sop->fillAttribNameMenu( entries, size, GEO_POINT_DICT, input,
+ *                SOP_Node::approveUserAttribsOnlyCB );
+ *    cout << "Entries2: " << size << endl;
+ *    }
+ *}
+ */
+
+// Point float/int attributes list
+/*
+ *static void
+ *buildPointFloatIntAttribMenu(void *data, PRM_Name *entries, int size,
+ *        const PRM_SpareData *, const PRM_Parm *) 
+ *{
+ *    SOP_Phenomenon *sop = (SOP_Phenomenon *)data;
+ *    const int         input = 0; // input from which to obtain attribs
+ *
+ *    if (sop) {
+ *        sop->fillAttribNameMenu( entries, size, GEO_POINT_DICT, input,
+ *                SOP_Phenomenon::approveUserFloatIntAttribsOnlyCB);
+ *
+ *    }
+ *}
+ */
+
+
+/// Pretty printing attributes names
+static UT_String
+beautyAttributeName(const UT_String name)
+{
+    if(!strcmp(name.buffer(), "P"))
+        return UT_String("Position  P");
+    else if(!strcmp(name.buffer(), "N"))
+        return UT_String("Normal  N");
+    else if(!strcmp(name.buffer(), "v"))
+        return UT_String("Velocity  v");
+    else if(!strcmp(name.buffer(), "Cd"))
+        return UT_String("Color  Cd");
+    else if(!strcmp(name.buffer(), "force"))
+        return UT_String("Force  force");
+    else if(!strcmp(name.buffer(), "mass"))
+        return UT_String("Mass  mass");
+    else if(!strcmp(name.buffer(), "id"))
+        return UT_String("Id  id");
+    else if(!strcmp(name.buffer(), "class"))
+        return UT_String("Partition  class");
+    else if(!strcmp(name.buffer(), "age"))
+        return UT_String("Particle age");
+    else if(!strcmp(name.buffer(), "life"))
+        return UT_String("Particle life span");
+    else if(!strcmp(name.buffer(), "pstate"))
+        return UT_String("Particle state");
+    else
+        return name;
+
+}
+
+// Float or int scalar or vector attributes menu
+static void
+buildPointFloatIntScalarVectorAttribMenu(void *data, PRM_Name *entries, int size,
+        const PRM_SpareData *, const PRM_Parm *) 
+{
+    SOP_Phenomenon *sop = (SOP_Phenomenon *)data;
+    if(!sop)
+        return;
+
+    OP_Context context (CHgetEvalTime());
+    const GU_Detail *gdp = sop->getCookedGeo(context);
+    const GA_AttributeDict *dict = &(gdp->pointAttribs());
+    if(!dict)
+        return;
+    const GA_Attribute *atr;
+    UT_String name;
+    int i = 0;
+    if(dict->entries() > size)
+        return;
+
+    for (GA_AttributeDict::iterator it = dict->begin(GA_SCOPE_PUBLIC);
+            !it.atEnd(); ++it)
+    {
+        atr = it.attrib();
+        name = atr->getName();
+        if(SOP_Phenomenon::approveUserFloatIntScalarVectorAttribsOnlyCB(atr, data))
+        {
+            entries[i].setToken(name.buffer());
+            entries[i].setLabel(beautyAttributeName(name).buffer());
+            i++;
+        }
+    }
+    entries[i].setToken("");
+    entries[i].setLabel("");
+}
+/// Emitters menu for point attributes
+static void
+buildEmitterPointAttribMenu(void *data, PRM_Name *entries, int size,
+        const PRM_SpareData *spare, const PRM_Parm *parm) 
+{
+    SOP_Phenomenon *sop = (SOP_Phenomenon *)data;
+    if(!sop)
+        return;
+
+    UT_StringArray tokens;
+    UT_String parm_token(parm->getToken());
+    parm_token.tokenize(tokens, "_");
+    int parm_index = tokens(1).toInt();
+    int useinput = sop->evalIntInst("emituseinput_#", &parm_index, 0, 0);
+    UT_String soppath;
+    sop->evalStringInst("emitsoppath_#", &parm_index, soppath, 0, 0);
+    const GU_Detail *sourcegdp;
+    //OP_Context(OPgetDirector()->getChannelManager()->CHgetEvalTime());
+    OP_Context context (CHgetEvalTime());
+    if(useinput)
+        sourcegdp = sop->getInputLastGeo(0, context.getTime());
+    else
+    {
+        SOP_Node *sopnode = sop->getSOPNode(soppath.buffer(), 0);
+        if(sopnode)
+        {
+            sourcegdp = sopnode->getCookedGeo(context);
+        }
+        else
+            return;
+    }
+    if (!sourcegdp)
+        return;
+
+    bool(*approve)(const GA_Attribute *, void *);
+    if(!strcmp(tokens(0).buffer(), "emitattr"))
+        approve = SOP_Phenomenon::approveUserFloatIntAttribsOnlyCB;
+    else
+        approve = SOP_Node::approveUserAttribsOnlyCB;
+
+    const GA_AttributeDict *dict = &(sourcegdp->pointAttribs());
+    const GA_Attribute *atr;
+    UT_String name;
+    int i = 0;
+    if(dict->entries() > size)
+        return;
+    //entries = new PRM_Name[dict->entries() + 1];
+    for (GA_AttributeDict::iterator it = dict->begin(GA_SCOPE_PUBLIC);
+            !it.atEnd(); ++it)
+    {
+        atr = it.attrib();
+        name = atr->getName();
+        if(approve(atr, data))
+        {
+            entries[i].setToken(name.buffer());
+            //entries[i].setLabel(name.buffer());
+            entries[i].setLabel(beautyAttributeName(name).buffer());
+            i++;
+        }
+    }
+    entries[i].setToken("");
+    entries[i].setLabel("");
+}
+
+static void
+buildEmitterPointGroupsMenu(void *data, PRM_Name *entries, int size,
+        const PRM_SpareData *spare, const PRM_Parm *parm) 
+{
+    SOP_Phenomenon *sop = (SOP_Phenomenon *)data;
+    if(!sop)
+        return;
+
+    UT_StringArray tokens;
+    UT_String parm_token(parm->getToken());
+    parm_token.tokenize(tokens, "_");
+    int parm_index = tokens(1).toInt();
+    int useinput = sop->evalIntInst("emituseinput_#", &parm_index, 0, 0);
+    UT_String soppath;
+    sop->evalStringInst("emitsoppath_#", &parm_index, soppath, 0, 0);
+    const GU_Detail *sourcegdp;
+    //OP_Context(OPgetDirector()->getChannelManager()->CHgetEvalTime());
+    OP_Context context (CHgetEvalTime());
+    if(useinput)
+        sourcegdp = sop->getInputLastGeo(0, context.getTime());
+    else
+    {
+        SOP_Node *sopnode = sop->getSOPNode(soppath.buffer(), 0);
+        if(sopnode)
+        {
+            sourcegdp = sopnode->getCookedGeo(context);
+        }
+        else
+            return;
+    }
+    if (!sourcegdp)
+        return;
+    GA_PointGroup *ptgrp;
+    int i = 0;
+    UT_String name;
+    GA_FOR_ALL_POINTGROUPS	(sourcegdp, ptgrp)
+    {
+        if(ptgrp->isDetached())
+            continue;
+        name = ptgrp->getName();
+        entries[i].setToken(name.buffer());
+        entries[i].setLabel(name.buffer());
+        i++;
+    }
+    entries[i].setToken("");
+    entries[i].setLabel("");
+}
+
+PRM_ChoiceList    
+SOP_Phenomenon::m_emitterattrib_menu ((PRM_ChoiceListType)(PRM_CHOICELIST_REPLACE),
+        buildEmitterPointAttribMenu);
+
+PRM_ChoiceList    
+SOP_Phenomenon::m_emitterpointattribs_menu ((PRM_ChoiceListType)(PRM_CHOICELIST_TOGGLE),
+        buildEmitterPointAttribMenu);
     
+PRM_ChoiceList    
+SOP_Phenomenon::m_emitterpointgroups_menu ((PRM_ChoiceListType)(PRM_CHOICELIST_TOGGLE),
+        buildEmitterPointGroupsMenu);
+
+PRM_ChoiceList    
+SOP_Phenomenon::m_prevclrcustomattr_menu ((PRM_ChoiceListType)(PRM_CHOICELIST_REPLACE),
+        buildPointFloatIntScalarVectorAttribMenu);
 //
 // Parameters help
 //
 // Top layer
-const char  *SOP_Phenomenon::m_start_help = "Set simulation start frame. Sim will be rest at this frame";
-const char  *SOP_Phenomenon::m_substeps_help = "Simulation steps per frame. More than 1 will perform oversampling, more samples per frame";
+const char  *SOP_Phenomenon::m_start_help                 = "Set simulation start frame. Sim will be rest at this frame";
 // Emitters tab
-const char  *SOP_Phenomenon::m_randomEmit_help = "Enable random point emission";
-const char  *SOP_Phenomenon::m_birthType_help = "How birth rate is used: per second, or per frame";
-const char  *SOP_Phenomenon::m_birth_help = "Birth rate. Number of particles to create per simulation step";
-const char  *SOP_Phenomenon::m_justBornGrp_help = "Create a group called justBorn for just created particles";
-const char  *SOP_Phenomenon::m_life_help = "How long thw particle will live (in seconds)";
-const char  *SOP_Phenomenon::m_lifevar_help = "Particles will live the number of seconds in Life expectancy, plus or minus this number of seconds. Use 0 for no variance.";
-const char  *SOP_Phenomenon::m_inheritvel_help = "Scale amount of velocity to inherit from source point";
-const char  *SOP_Phenomenon::m_vel_help = "Add to inherit velocity.";
-const char  *SOP_Phenomenon::m_var_help = "Add variance to inherit velocity. The node will add +/- from 0 to this number along each axis";
+const char  *SOP_Phenomenon::m_enableemitter_help         = "Enable particle emission from this emitter";
+const char  *SOP_Phenomenon::m_emituseinput_help          = "Use first input as source for this emitter";
+const char  *SOP_Phenomenon::m_emitsoppath_help           = "Use this SOP geometry as source";
+const char  *SOP_Phenomenon::m_emittype_help              = "Emission type. All point emission types";
+const char  *SOP_Phenomenon::m_emitrandom_help            = "Enable random point emission";
+const char  *SOP_Phenomenon::m_birth_help                 = "Birth rate. Number of particles to create per simulation step";
+const char  *SOP_Phenomenon::m_emitattr_help              = "Attribute used to control probability of emission. Float and integer attributes allowed. Probability will be measured between [0, 1]";
+const char  *SOP_Phenomenon::m_life_help                  = "How long thw particle will live (in seconds)";
+const char  *SOP_Phenomenon::m_lifevar_help               = "Particles will live the number of seconds in Life expectancy, plus or minus this number of seconds. Use 0 for no variance.";
+const char  *SOP_Phenomenon::m_inheritvel_help            = "Scale amount of velocity to inherit from source point";
+const char  *SOP_Phenomenon::m_vel_help                   = "Add to inherit velocity.";
+const char  *SOP_Phenomenon::m_var_help                   = "Add variance to inherit velocity. The node will add +/- from 0 to this number along each axis";
+const char  *SOP_Phenomenon::m_inheritattribs_help        = "Attributes to be inherited by emitted particles";
+const char  *SOP_Phenomenon::m_inheritgroups_help         = "Groups to be inherited by emitted particles";
 // Colliders tab
 // Fields tab
 // Simulation tab
-const char  *SOP_Phenomenon::m_gravity_help         = "Simulation world gravity";
-const char  *SOP_Phenomenon::m_useground_help       = "Enable generic ground collider";
-const char  *SOP_Phenomenon::m_groundheight_help    = "Ground height";
-const char  *SOP_Phenomenon::m_groundbehaviour_help = "Ground collision behaviour";
-const char  *SOP_Phenomenon::m_groundroughness_help = "Simulates small imperfections in ground surface. Adding randomness to bounces directions. This values is a variance in degrees.";
-const char  *SOP_Phenomenon::m_groundbounciness_help = "Amount of energy accumulated after collision with ground";
-const char  *SOP_Phenomenon::m_groundfriction_help = "Friction between particles and the ground. This is a force against the particle motion and the collision normal";
-const char  *SOP_Phenomenon::m_usedomain_help       = "Enable world domain";
-const char  *SOP_Phenomenon::m_domaincenter_help    = "Simulation domain center";
-const char  *SOP_Phenomenon::m_domainrotate_help    = "Simulation domain rotation";
-const char  *SOP_Phenomenon::m_domainsize_help      = "Simulation domain dimensions";
-const char  *SOP_Phenomenon::m_domainx_help         = "Close, calculate collisions with simulation domain X axis";
-const char  *SOP_Phenomenon::m_domainnegx_help      = "Close, calculate collisions with simulation domain -X axis";
-const char  *SOP_Phenomenon::m_domainy_help         = "Close, calculate collisions with simulation domain Y axis";
-const char  *SOP_Phenomenon::m_domainnegy_help      = "Close, calculate collisions with simulation domain -Y axis";
-const char  *SOP_Phenomenon::m_domainz_help         = "Close, calculate collisions with simulation domain Z axis";
-const char  *SOP_Phenomenon::m_domainnegz_help      = "Close, calculate collisions with simulation domain -Z axis";
-const char  *SOP_Phenomenon::m_domainbehaviour_help = "Domain collisions behaviour";
-const char  *SOP_Phenomenon::m_domainroughness_help = "Simulates small imperfections in ground surface. Adding randomness to bounces directions. This values is a variance in degrees.";
-const char  *SOP_Phenomenon::m_domainbounciness_help = "Amount of energy accumulated after collision with domain";
-const char  *SOP_Phenomenon::m_domainfriction_help = "Friction between particles and the domain. This is a force against the particle motion and the collision normal";
+const char  *SOP_Phenomenon::m_gravity_help               = "Simulation world gravity acceleration";
+const char  *SOP_Phenomenon::m_useground_help             = "Enable generic ground collider";
+const char  *SOP_Phenomenon::m_groundheight_help          = "Ground height";
+const char  *SOP_Phenomenon::m_groundbehaviour_help       = "Ground collision behaviour";
+const char  *SOP_Phenomenon::m_groundroughness_help       = "Simulates small imperfections in ground surface. Adding randomness to bounces directions. This values is a variance in degrees.";
+const char  *SOP_Phenomenon::m_groundbounciness_help      = "Amount of energy accumulated after collision with ground";
+const char  *SOP_Phenomenon::m_groundfriction_help        = "Friction between particles and the ground. This is a force against the particle motion and the collision normal";
+const char  *SOP_Phenomenon::m_usedomain_help             = "Enable world domain";
+const char  *SOP_Phenomenon::m_domaincenter_help          = "Simulation domain center";
+const char  *SOP_Phenomenon::m_domainrotate_help          = "Simulation domain rotation";
+const char  *SOP_Phenomenon::m_domainsize_help            = "Simulation domain dimensions";
+const char  *SOP_Phenomenon::m_domainx_help               = "Close, calculate collisions with simulation domain X axis";
+const char  *SOP_Phenomenon::m_domainnegx_help            = "Close, calculate collisions with simulation domain -X axis";
+const char  *SOP_Phenomenon::m_domainy_help               = "Close, calculate collisions with simulation domain Y axis";
+const char  *SOP_Phenomenon::m_domainnegy_help            = "Close, calculate collisions with simulation domain -Y axis";
+const char  *SOP_Phenomenon::m_domainz_help               = "Close, calculate collisions with simulation domain Z axis";
+const char  *SOP_Phenomenon::m_domainnegz_help            = "Close, calculate collisions with simulation domain -Z axis";
+const char  *SOP_Phenomenon::m_domainbehaviour_help       = "Domain collisions behaviour";
+const char  *SOP_Phenomenon::m_domainroughness_help       = "Simulates small imperfections in ground surface. Adding randomness to bounces directions. This values is a variance in degrees.";
+const char  *SOP_Phenomenon::m_domainbounciness_help      = "Amount of energy accumulated after collision with domain";
+const char  *SOP_Phenomenon::m_domainfriction_help        = "Friction between particles and the domain. This is a force against the particle motion and the collision normal";
 // Attributes tab
-const char  *SOP_Phenomenon::m_stateattrs_help = "Create boolean attributes that represents different particle states. Explodes pstate bitmask";
-const char  *SOP_Phenomenon::m_collisionattrs_help = "Attributes with information about collision suffered by the particle, see help to know more about what information is saved";
-const char  *SOP_Phenomenon::m_speed_help = "Stores velocity length/amount";
+const char  *SOP_Phenomenon::m_stateattrs_help            = "Create boolean attributes that represents different particle states. Explodes pstate bitmask";
+const char  *SOP_Phenomenon::m_collisionattrs_help        = "Attributes with information about collision suffered by the particle, see help to know more about what information is saved";
+const char  *SOP_Phenomenon::m_speed_help                 = "Stores velocity length/amount";
+    // Groups
+    const char  *SOP_Phenomenon::m_justborngrp_help       = "Create a group called justBorn for just created particles";
+    const char  *SOP_Phenomenon::m_emittersgrp_help       = "Create groups for every emitter";
+    const char  *SOP_Phenomenon::m_emittersgrpprefix_help = "Prefix fro emitters groups names";
     // CVEX tab
 // Solver tab
-const char  *SOP_Phenomenon::m_seed_help = "Set seed for simulation. Change it to get varations for the same sim";
-const char  *SOP_Phenomenon::m_ignoremass_help = "Dont use mass in dynamic calcualtions";
-const char  *SOP_Phenomenon::m_mass_help = "Global mass scale. If mass attribute doesn't exists then it will assume a base mass of 1 for every particle, and this value will be effectively the particle mass.";
-const char  *SOP_Phenomenon::m_ignoredrag_help = "Don't add an implicit drag into dynamic calculations. This implicit drag simulates a kind of air resist to particlemotion.";
-const char  *SOP_Phenomenon::m_drag_help = "Global drag scale. If drag attribute doesn't exists then it will assume a base drag of 1 for every particle, and this value will be effectively the drag amount.";
-const char  *SOP_Phenomenon::m_goalvel_help = "Bounciness and friction will affect velocities until it is smaller than this value";
-const char  *SOP_Phenomenon::m_maxparticles_help = "Controls the maximum number of particles that can exist in the simulation at any given moment. A value of 0 means particles can always be birthed.";
-const char  *SOP_Phenomenon::m_debug_help = "Output useful information to the console. Different levels of verbosity useful to debug simulations.";
+const char  *SOP_Phenomenon::m_substeps_help              = "Simulation steps per frame. More than 1 will perform oversampling, more samples per frame";
+const char  *SOP_Phenomenon::m_seed_help                  = "Set seed for simulation. Change it to get varations for the same sim";
+const char  *SOP_Phenomenon::m_ignoremass_help            = "Dont use mass in dynamic calcualtions";
+const char  *SOP_Phenomenon::m_mass_help                  = "Global mass scale. If mass attribute doesn't exists then it will assume a base mass of 1 for every particle, and this value will be effectively the particle mass.";
+const char  *SOP_Phenomenon::m_ignoredrag_help            = "Don't add an implicit drag into dynamic calculations. This implicit drag simulates a kind of air resist to particlemotion.";
+const char  *SOP_Phenomenon::m_drag_help                  = "Global drag scale. If drag attribute doesn't exists then it will assume a base drag of 1 for every particle, and this value will be effectively the drag amount.";
+const char  *SOP_Phenomenon::m_goalvel_help               = "Bounciness and friction will affect velocities until it is smaller than this value";
+const char  *SOP_Phenomenon::m_maxparticles_help          = "Controls the maximum number of particles that can exist in the simulation at any given moment. A value of 0 means particles can always be birthed.";
+const char  *SOP_Phenomenon::m_createpartprim_help        = "By default the resulting geometry will be just points. If you want to put them into a particle system primitive just check this option.";
+const char  *SOP_Phenomenon::m_debug_help                 = "Output useful information to the console. Different levels of verbosity useful to debug simulations.";
+const char  *SOP_Phenomenon::m_nomulti_help               = "Disable multi threading. Useful for debugging";
+const char  *SOP_Phenomenon::m_outputoutliner_help               = "Output simulation outliner info to the terminal";
+const char  *SOP_Phenomenon::m_showoutliner_help               = "Show a window with simulation outliner info ";
+const char  *SOP_Phenomenon::m_outputprofile_help               = "Output simulation profile info to the terminal";
 // Visualization tab
-const char  *SOP_Phenomenon::m_enableguides_help = "Enable guides geometry, like particles bbox, ground, domain, etc ...";
-const char  *SOP_Phenomenon::m_groundsize_help = "Ground collider preview size";
-const char  *SOP_Phenomenon::m_grounddiv_help = "Ground collider preview divisions";
-const char  *SOP_Phenomenon::m_domaindiv_help = "Domain collider preview divisions";
+const char  *SOP_Phenomenon::m_enableguides_help          = "Enable guides geometry, like particles bbox, ground, domain, etc ...";
+const char  *SOP_Phenomenon::m_groundsize_help            = "Ground collider preview size";
+const char  *SOP_Phenomenon::m_grounddiv_help             = "Ground collider preview divisions";
+const char  *SOP_Phenomenon::m_domaindiv_help             = "Domain collider preview divisions";
+const char *SOP_Phenomenon::m_enableprevclr_help          = "Enable particle color pre visualization based on attributes";
+const char *SOP_Phenomenon::m_prevclrattr_help            = "Attribute to use for color guide";
+const char *SOP_Phenomenon::m_prevclrcustomattr_help      = "Custom attribute for previz";
+const char *SOP_Phenomenon::m_prevclrattrremap_help       = "Remap max/min values from attribute into ramp";
+const char *SOP_Phenomenon::m_prevclrramp_help            = "Color ramp indexed by preview attribute.";
 
 
 
@@ -371,30 +694,74 @@ PRM_Conditional     SOP_Phenomenon::m_usedomain_disable("{ usedomain == 0 }");
 PRM_Conditional     SOP_Phenomenon::m_usedomainbounce_disable("{ usedomain == 0 } { domainbehaviour != 3 }");
 PRM_Conditional     SOP_Phenomenon::m_mass_disable("{ ignoremass == 1 }");
 PRM_Conditional     SOP_Phenomenon::m_drag_disable("{ ignoredrag == 1 }");
+PRM_Conditional     SOP_Phenomenon::m_enableemit_disable("{ enableemitter_# == 0 }");
+PRM_Conditional     SOP_Phenomenon::m_emitsoppath_disable("{ enableemitter_# == 0 } { emituseinput_# == 1 }");
+PRM_Conditional     SOP_Phenomenon::m_emittypepoints_disable("{ enableemitter_# == 0 } { emittype_# != 0 }");
+PRM_Conditional     SOP_Phenomenon::m_emittersgrpprefix_disable("{ emittersgrp == 0 }");
+PRM_Conditional     SOP_Phenomenon::m_enableprevclr_disable("{ enableprevclr == 0 }");
+PRM_Conditional     SOP_Phenomenon::m_prevclrcustomattr_disable("{ enableprevclr == 0 } { prevclrattr != 6 }");
+PRM_Conditional     SOP_Phenomenon::m_prevclrremap_disable("{ enableprevclr == 0 } { prevclrattr == 3 } { prevclrattr == 2 }");
+PRM_Conditional     SOP_Phenomenon::m_prevclrramp_disable("{ enableprevclr == 0 } { prevclrattr == 3 }");
 
+//
+// Parameters spare data
+//
+#if UT_MAJOR_VERSION_INT >= 13
+PRM_SpareData 
+SOP_Phenomenon::previewColorRampSpare(PRM_SpareArgs()
+        << PRM_SpareToken("rampshowcontrolsdefault", "0")
+        << PRM_SpareToken("rampcolordefault", "1pos ( 0 ) "
+            "1c ( 0 0 1 ) 1interp ( linear ) "
+            "2pos ( 1 ) 2c ( 1 1 1 ) 2interp "
+            "( linear )"));
+#else
+PRM_SpareData 
+SOP_Phenomenon::previewColorRampSpare("rampshowcontrolsdefault", "0",
+        "rampcolordefault", 
+        "1pos ( 0 ) 1c ( 0 0 1 ) 1interp ( linear ) 2pos ( 1 ) 2c ( 1 1 1 ) 2interp ( linear )", 
+        0);
+
+#endif
 
 //
 // Parameters definitions
 //
+
+// Emitter
+// Los menus dinamicos de atributos de puntos deben usar el SOP source no input
+// 0.
+PRM_Template 
+SOP_Phenomenon::m_emitter_parms[] = 
+{
+    PRM_Template(PRM_TOGGLE,      1, &m_emitters_names[1], PRMoneDefaults, 0, 0, 0, 0, 1, m_enableemitter_help, 0), // Enable emitter
+    PRM_Template(PRM_TOGGLE_E,      1, &m_emitters_names[2], PRMoneDefaults, 0, 0, 0, 0, 1, m_emituseinput_help, &m_enableemit_disable), // Use first input for emission
+    PRM_Template(PRM_STRING_OPREF, PRM_TYPE_DYNAMIC_PATH, 1, &m_emitters_names[3], PRMzeroDefaults, 0, 0, 0, &PRM_SpareData::sopPath, 1, m_emitsoppath_help, &m_emitsoppath_disable), // Emitter SOP
+    PRM_Template(PRM_INT_E,      1, &m_emitters_names[4], PRMzeroDefaults, &m_emittype_menu, 0, 0, 0, 1, m_emittype_help, &m_enableemit_disable), // Emission type
+    PRM_Template(PRM_INT,    1, &m_emitters_names[5],  PRMtenDefaults,  0, 0, 0, 0, 1, m_birth_help, &m_emittypepoints_disable), // Birth Rate
+    PRM_Template(PRM_TOGGLE_E,      1, &m_emitters_names[6], PRMzeroDefaults, 0, 0, 0, 0, 1, m_emitrandom_help, &m_emittypepoints_disable), // Random emission
+    PRM_Template(PRM_STRING, 1, &m_emitters_names[7], &m_emitters_defaults[1], &m_emitterattrib_menu , 0, 0, 0, 1, m_emitattr_help, &m_enableemit_disable), // Emitter attribute
+    PRM_Template(PRM_FLT,    1, &m_emitters_names[8],  PRMtenDefaults, 0, &m_life_range, 0, 0, 1, m_life_help, &m_enableemit_disable), // Life
+    PRM_Template(PRM_FLT,    1, &m_emitters_names[9],  PRMzeroDefaults, 0, &m_lifevar_range, 0, 0, 1, m_lifevar_help, &m_enableemit_disable), // Life variance
+    PRM_Template(PRM_FLT,    1, &m_emitters_names[10], PRMoneDefaults, 0, 0, 0, 0, 1, m_inheritvel_help, &m_enableemit_disable), // Inherit Velocity
+    PRM_Template(PRM_XYZ,    3, &m_emitters_names[11], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_vel_help, &m_enableemit_disable), // Add Velocity
+    PRM_Template(PRM_XYZ,    3, &m_emitters_names[12], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_var_help, &m_enableemit_disable), // Variance
+    PRM_Template(PRM_STRING, 1, &m_emitters_names[13], &m_emitters_defaults[0], &m_emitterpointattribs_menu, 0, 0, 0, 1, m_inheritattribs_help, &m_enableemit_disable), // Inherit attributes
+    PRM_Template(PRM_STRING, 1, &m_emitters_names[14], &m_emitters_defaults[0], &m_emitterpointgroups_menu, 0, 0, 0, 1, m_inheritgroups_help, &m_enableemit_disable), // Inherit groups
+
+    PRM_Template()
+};
+
+// Main UI
 PRM_Template
 SOP_Phenomenon::myTemplateList[] = {
     // Top layer
     //PRM_Template(PRM_STRING,    1, &PRMgroupName, 0, &SOP_Node::pointGroupMenu),
     PRM_Template(PRM_INT_E,    1, &m_names[0],  &m_defaults[0],  0, 0, 0, 
             0, 1, m_start_help, 0), // Start Frame
-    PRM_Template(PRM_INT_E,    1, &m_names[1],  PRMoneDefaults,  0, &m_substeps_range,
-            0, 0, 1, m_substeps_help, 0), // Substeps
     // Tabs
     PRM_Template(PRM_SWITCHER,	sizeof(m_simSwitcherDefaults) / sizeof(PRM_Default), &m_simSwitcher_names, m_simSwitcherDefaults),
     // Emitters parameters
-        PRM_Template(PRM_TOGGLE, 1, &m_emitters_names[0],  PRMzeroDefaults,  0, 0, 0, 0, 1, m_randomEmit_help, 0), // Random Emission
-        PRM_Template(PRM_INT,    1, &m_emitters_names[1],  PRMoneDefaults,  &m_birthType_menu, 0, 0, 0, 1, m_birthType_help, 0), // Birth Type
-        PRM_Template(PRM_INT,    1, &m_emitters_names[2],  PRMtenDefaults,  0, 0, 0, 0, 1, m_birth_help, 0), // Birth Rate
-        PRM_Template(PRM_FLT,    1, &m_emitters_names[3],  PRMtenDefaults, 0, &m_life_range, 0, 0, 1, m_life_help, 0), // Life
-        PRM_Template(PRM_FLT,    1, &m_emitters_names[4],  PRMzeroDefaults, 0, &m_lifevar_range, 0, 0, 1, m_lifevar_help, 0), // Life variance
-        PRM_Template(PRM_FLT,    1, &m_emitters_names[5], PRMoneDefaults, 0, 0, 0, 0, 1, m_inheritvel_help, 0), // Inherit Velocity
-        PRM_Template(PRM_XYZ,    3, &m_emitters_names[6], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_vel_help, 0), // Add Velocity
-        PRM_Template(PRM_XYZ,    3, &m_emitters_names[7], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_var_help, 0), // Variance
+        PRM_Template(PRM_MULTITYPE_SWITCHER, m_emitter_parms, 1.0,  &m_emitters_names[0], PRMoneDefaults, &PRMfrequency10Range), // Emitter multiparm
     // Colliders parameters
     // Fields parameters
     // Simulation parameters
@@ -427,17 +794,26 @@ SOP_Phenomenon::myTemplateList[] = {
         PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[1], PRMzeroDefaults, 0, 0, 0, 0, 1, m_stateattrs_help, 0), // State attributes
         PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[2], PRMzeroDefaults, 0, 0, 0, 0, 1, m_collisionattrs_help, 0), // Collision attributes
         PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[3], PRMzeroDefaults, 0, 0, 0, 0, 1, m_speed_help, 0), // Speed attribute
-        PRM_Template(PRM_TOGGLE_E, 1, &m_attributes_names[4],  PRMzeroDefaults, 0, 0, 0, 0, 1, m_justBornGrp_help, 0), // Create Just Born Group
+        // Groups
+            PRM_Template(PRM_TOGGLE_E, 1, &m_attributes_names[4],  PRMzeroDefaults, 0, 0, 0, 0, 1, m_justborngrp_help, 0), // Create Just Born Group
+            PRM_Template(PRM_TOGGLE_E, 1, &m_attributes_names[5],  PRMzeroDefaults, 0, 0, 0, 0, 1, m_emittersgrp_help, 0), // Create Emitters Groups
+            PRM_Template(PRM_STRING, 1, &m_attributes_names[6],  &m_attributes_defaults[0], 0, 0, 0, 0, 1, m_emittersgrpprefix_help, &m_emittersgrpprefix_disable), // Emitters Groups Name Prefix
         // CVEX parameters
     // Solver parameters
-        PRM_Template(PRM_INT,           1, &m_solver_names[0],  PRMzeroDefaults, 0, 0,0, 0, 1, m_seed_help, 0), // Seed
-        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[1], PRMzeroDefaults, 0, 0, 0, 0, 1, m_ignoremass_help, 0), // Ignore mass
-        PRM_Template(PRM_FLT,           1, &m_solver_names[2], PRMoneDefaults, 0, &PRMtoleranceRange, 0, 0, 1, m_mass_help, &m_mass_disable), // Mass
-        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[3], PRMoneDefaults, 0, 0, 0, 0, 1, m_ignoredrag_help, 0), // Ignore drag
-        PRM_Template(PRM_FLT,           1, &m_solver_names[4], PRMpointOneDefaults, 0, &PRMtoleranceRange, 0, 0, 1, m_drag_help, &m_drag_disable), // Drag
-        PRM_Template(PRM_FLT,           1, &m_solver_names[5],  PRMpointOneDefaults,  0, &PRMtoleranceRange, 0, 0, 1, m_goalvel_help, 0), // Goal velocity
-        PRM_Template(PRM_INT,           1, &m_solver_names[6],  PRMzeroDefaults,  0, &m_maxparticles_range, 0, 0, 1, m_maxparticles_help, 0), // Max # of particles
-        PRM_Template(PRM_ORD_E,         1, &m_solver_names[7],  PRMzeroDefaults,  &m_debug_menu, &m_maxparticles_range, 0, 0, 1, m_debug_help, 0), // Debug
+    PRM_Template(PRM_INT_E,    1, &m_solver_names[0],  PRMoneDefaults,  0, &m_substeps_range, 0, 0, 1, m_substeps_help, 0), // Substeps
+        PRM_Template(PRM_INT,           1, &m_solver_names[1],  PRMzeroDefaults, 0, 0,0, 0, 1, m_seed_help, 0), // Seed
+        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[2], PRMzeroDefaults, 0, 0, 0, 0, 1, m_ignoremass_help, 0), // Ignore mass
+        PRM_Template(PRM_FLT,           1, &m_solver_names[3], PRMoneDefaults, 0, &PRMexpRange, 0, 0, 1, m_mass_help, &m_mass_disable), // Mass
+        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[4], PRMoneDefaults, 0, 0, 0, 0, 1, m_ignoredrag_help, 0), // Ignore drag
+        PRM_Template(PRM_FLT,           1, &m_solver_names[5], PRMpointOneDefaults, 0, &PRMtoleranceRange, 0, 0, 1, m_drag_help, &m_drag_disable), // Drag
+        PRM_Template(PRM_FLT,           1, &m_solver_names[6],  PRMpointOneDefaults,  0, &PRMtoleranceRange, 0, 0, 1, m_goalvel_help, 0), // Goal velocity
+        PRM_Template(PRM_INT,           1, &m_solver_names[7],  PRMzeroDefaults,  0, &m_maxparticles_range, 0, 0, 1, m_maxparticles_help, 0), // Max # of particles
+        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[8], PRMzeroDefaults, 0, 0, 0, 0, 1, m_createpartprim_help, 0), // Create particle system primitive
+        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[9], PRMzeroDefaults, 0, 0, 0, 0, 1, m_nomulti_help, 0), // disable multithreading
+        PRM_Template(PRM_ORD_E,         1, &m_solver_names[10],  PRMzeroDefaults,  &m_debug_menu, &m_maxparticles_range, 0, 0, 1, m_debug_help, 0), // Debug
+        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[11], PRMzeroDefaults, 0, 0, 0, 0, 1, m_outputoutliner_help, 0), // Output outliner
+        PRM_Template(PRM_CALLBACK,      1, &m_solver_names[12], PRMzeroDefaults, 0, 0, showOutlinerCallback, 0, 1, m_showoutliner_help, 0), // Show outliner
+        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[13], PRMzeroDefaults, 0, 0, 0, 0, 1, m_outputprofile_help, 0), // Output profile
     // Visualization parameters
         PRM_Template(PRM_TOGGLE_E, 1, &m_visualization_names[0],  PRMoneDefaults,  NULL,
                 0, 0, 0, 1, m_enableguides_help, 0), // Enable guides
@@ -447,7 +823,20 @@ SOP_Phenomenon::myTemplateList[] = {
                 &PRMrulerRange, 0, 0, 1, m_grounddiv_help, &m_grounddiv_disable), // Ground divisions
         PRM_Template(PRM_INT_E, 1, &m_visualization_names[3],  PRMthreeDefaults,  0,
                 &PRMrulerRange, 0, 0, 1, m_domaindiv_help, &m_domaindiv_disable), // Domain divisions
-    PRM_Template(),
+        PRM_Template(PRM_TOGGLE_E, 1, &m_visualization_names[4],  PRMzeroDefaults,  NULL,
+                0, 0, 0, 1, m_enableprevclr_help, 0),  // Enable color preview
+        PRM_Template(PRM_INT_E, 1, &m_visualization_names[5],  PRMzeroDefaults,  &m_prevclrattr_menu,
+                0, 0, 0, 1, m_prevclrattr_help, &m_enableprevclr_disable), // Preview color attribute
+        PRM_Template(PRM_STRING, 1, &m_visualization_names[6],  &m_visualization_defaults[0], &m_prevclrcustomattr_menu, 
+                0, 0, 0, 1, m_prevclrcustomattr_help, &m_prevclrcustomattr_disable), // Custom preview attribute
+        PRM_Template(PRM_FLT_MINMAX, 2, &m_visualization_names[7],  &m_visualization_defaults[1],  0,
+                &PRMrulerRange, 0, 0, 1, m_prevclrattrremap_help, &m_prevclrremap_disable), // Preview attribute remap
+        PRM_Template(PRM_INT_E, 1, &m_visualization_names[8],  PRMzeroDefaults,  &m_prevclrramppresets_menu,
+                0, rampPresetsCallback, 0, 1, 0, &m_prevclrramp_disable), // Color ramp presets
+        PRM_Template(PRM_MULTITYPE_RAMP_RGB, NULL, 1, &m_visualization_names[9], PRMtwoDefaults, 0, 
+                &previewColorRampSpare, m_prevclrramp_help, &m_prevclrramp_disable), // Color ramp
+
+    PRM_Template()
 };
 
 // Lists of parameters names that force some kind of reset or update in the
@@ -480,7 +869,9 @@ const char       *SOP_Phenomenon::resetSystemParmsNames[] = {
     "stateattrs",
     "collisionattrs",
     "speed",
-    "justBornGrp",
+    "justborngrp",
+    "emittersgrp",
+    "emittersgrpprefix",
     "seed",
     "ignoremass",
     "mass",
@@ -489,7 +880,7 @@ const char       *SOP_Phenomenon::resetSystemParmsNames[] = {
     "maxparticles",
     "debug",
 };
-const uint       SOP_Phenomenon::resetSystemParmsN = 5;
+const uint       SOP_Phenomenon::resetSystemParmsN = 36;
 // Parameters that resets visualization
 const char       *SOP_Phenomenon::resetVisualizationParmsNames[] = {
     "enableguides",
@@ -497,13 +888,13 @@ const char       *SOP_Phenomenon::resetVisualizationParmsNames[] = {
     "grounddiv",
     "domaindiv",
 };
-const uint       SOP_Phenomenon::resetVisualizationParmsN = 0;
+const uint       SOP_Phenomenon::resetVisualizationParmsN = 4;
 
 int *
 SOP_Phenomenon::m_offsets = 0;
 
 // Just born group name:
-const char  *SOP_Phenomenon::m_justBornGrpName = "justBorn";
+const char  *SOP_Phenomenon::m_justborngrp_name = "justBorn";
 
 
 
@@ -517,7 +908,8 @@ SOP_Phenomenon::myConstructor(OP_Network *net, const char *name, OP_Operator *op
 SOP_Phenomenon::SOP_Phenomenon(OP_Network *net, const char *name, OP_Operator *op)
 : SOP_Node(net, name, op), 
     resetSystemParms(resetSystemParmsNames), resetVisualizationParms(resetVisualizationParmsNames),
-    m_timer(0), m_xformOrder(UT_XformOrder::SRT), m_groundN(0.0, 1.0, 0.0)
+    m_xformOrder(UT_XformOrder::SRT), m_groundN(0.0, 1.0, 0.0), m_particles_splitrange(0),
+    m_reset(false)
 {
     // Make sure that our offsets are allocated.  Here we allow up to 32
     // parameters, no harm in over allocating.  The definition for this
@@ -525,27 +917,16 @@ SOP_Phenomenon::SOP_Phenomenon(OP_Network *net, const char *name, OP_Operator *o
     if (!m_offsets)
         m_offsets = allocIndirect(32);
 
-    // Now, flag that nothing has been built yet...
-    m_v_h.clear();
-    m_id_h.clear();
-    m_age_h.clear();
-    m_life_h.clear();
-    m_sourcev_h.clear();
-    m_state_h.clear();
-    m_born_h.clear();
-    m_stuck_h.clear();
-    m_collided_h.clear();
-    m_split_h.clear();
-    m_hascollided_h.clear();
-    m_colN_h.clear();
-    m_speed_h.clear();
+    // Reset attributes handlers
+    resetAttribsHandlers();
 
     // Init some pointers:
-    m_pJustBornGrp    = 0;
-    m_pSourceGrp      = 0;
-    m_pSourceGdp      = 0;
-    m_pCollider       = 0;
+    m_pjustborngrp    = 0;
     m_pParticleSystem = 0;
+    m_pDeadParticles_grp = 0;
+
+    // Emitters and fields
+    m_emitters.clear();
 
     // Init some strings
 #if UT_MAJOR_VERSION_INT >= 13
@@ -555,6 +936,14 @@ SOP_Phenomenon::SOP_Phenomenon(OP_Network *net, const char *name, OP_Operator *o
     resetSystemParms.resize(resetSystemParmsN);
     resetVisualizationParms.resize(resetVisualizationParmsN);
 #endif
+
+    // Init ramps
+    //updateRampFromMultiParm(0, getParm("prevclrramp"), m_prevclrramp_prm);
+    //float blue[] = {0, 0, 1, 1};
+    //float white[] = {1, 1, 1, 1};
+    //m_prevclrramp_prm.setColorAt(0, blue);
+    //m_prevclrramp_prm.setColorAt(1, white);
+    //updateMultiParmFromRamp(0, m_prevclrramp_prm, getParm("prevclrramp"), false);
 
 
     // Domain transforms
@@ -577,8 +966,8 @@ SOP_Phenomenon::SOP_Phenomenon(OP_Network *net, const char *name, OP_Operator *o
 
 SOP_Phenomenon::~SOP_Phenomenon() 
 {
-    if (m_timer != 0)
-        delete m_timer;
+    if(m_particles_splitrange != 0)
+        delete m_particles_splitrange;
 }
 
 
@@ -600,8 +989,9 @@ SOP_Phenomenon::cookInputGroups(OP_Context &context, int alone)
     // The "gdp" variable is only available if we are called from the SOP
     // itself.  So, if we are called by a handle, we have to get the
     // geometry oursevles.
-    GU_Detail	*pgdp = alone ? (GU_Detail *)inputGeo(0, context) : gdp;
+    //GU_Detail	*pgdp = alone ? (GU_Detail *)inputGeo(0, context) : gdp;
 
+    /*
     m_pSourceGrp = 0;
 
     // If the group string is not null, then we try to parse the group.
@@ -629,9 +1019,11 @@ SOP_Phenomenon::cookInputGroups(OP_Context &context, int alone)
         // geometry, so we highlight every point for this SOP.
         select(GU_SPoint);
     }
+    */
+    select(GU_SPoint);
 
     // This is where we notify our handles (if any) if the inputs have changed.
-    checkInputChanged(0, -1, myDetailGroupPair, pgdp, m_pSourceGrp);
+    //checkInputChanged(0, -1, myDetailGroupPair, pgdp, m_pSourceGrp);
 
     // If we are called by the handles, then we have to unlock our inputs.
     if (alone)
@@ -644,8 +1036,8 @@ SOP_Phenomenon::cookInputGroups(OP_Context &context, int alone)
 }
 
 
-void
-SOP_Phenomenon::birthParticle(double sampleTime)
+bool
+SOP_Phenomenon::birthParticle(const uint emitterIndex, const double sampleTime, const bool doRandom)
 {
     UT_Vector3          particlev(0.0, 0.0, 0.0);
 
@@ -653,56 +1045,74 @@ SOP_Phenomenon::birthParticle(double sampleTime)
     //cout << "Birth particle ..." << endl;
 //#endif
     // Check current number od particles is less than maximum, otherwise leave this function
-    if ((m_pParticleSystem->getNumParticles() < m_maxparticles_prm) || (m_maxparticles_prm == 0))
+    if ((gdp->getNumPoints() < m_maxparticles_prm) || (m_maxparticles_prm == 0))
     {
 
-        // Birth particle and select source point
-        // Strictly speaking, we should be using mySource->getPointMap() for the
-        // initial invalid point, but mySource may be NULL.
+        // Source point offset
         GA_Offset srcptoff = GA_INVALID_OFFSET;
-        GA_Offset vtxoff = m_pParticleSystem->giveBirth();
-        if (m_pSourceGdp)
+        if(!m_emitters(emitterIndex).gdp)
         {
-            if (m_sourceNum >= m_pSourceGdp->getPointMap().indexSize())
-                m_sourceNum = 0;
-            if (m_pSourceGdp->getPointMap().indexSize() > 0) // No points in the input
-                srcptoff = m_pSourceGdp->pointOffset(m_sourceNum);
-            m_sourceNum++; // Move on to the next source point...
+            addError(SOP_ERR_INVALID_SRC, "No geometry for emitter");
+            return false;
         }
-        // Init particle
-        //cout << "DEBUG" << endl;
-        //cout << "Number of points in system: " << gdp->getNumPoints() << endl;
-        //cout << "Vertex offset: " << vtxoff << endl;
-        //cout << "DEBUG" << endl;
-        // XXX: For soem reason if the node is locked and then unlocked it
-        // crashes here, just check number of particle before doing that
-        if(!gdp->getNumPoints())
-            return;
-        GA_Offset ptoff = gdp->vertexPoint(vtxoff);
+        // Get next source point offset
+        if(doRandom)
+            // Random emission
+            srcptoff = m_emitters(emitterIndex).gdp->pointOffset(
+                    round(SYSrandom(m_seed) * m_emitters(emitterIndex).gdp->getNumPoints())
+                    );
+        else
+        {
+            // Sequence emission
+            // Reset point index counter
+            if (m_emitters(emitterIndex).sourceptnum >= m_emitters(emitterIndex).gdp->getNumPoints())
+                m_emitters(emitterIndex).sourceptnum = 0;
+            srcptoff = m_emitters(emitterIndex).gdp->pointOffset(m_emitters(emitterIndex).sourceptnum);
+            m_emitters(emitterIndex).sourceptnum++; // Move on to the next source point...
+        }
+        // Check emission attribute
+        if(m_emitters(emitterIndex).emitattrI_h.isValid())
+            if(m_emitters(emitterIndex).emitattrI_h.get(srcptoff) < 1)
+                // Dont emit if emit attribute is integer and is less than 1
+                return true;
+        if(m_emitters(emitterIndex).emitattrF_h.isValid())
+        {
+            if(m_emitters(emitterIndex).emitattrF_h.get(srcptoff) < SYSfastRandom(m_seed))
+                // Dont emit if rand probability is greater than our emit
+                // probability
+                return true;
+        }
+
+        // birth new particle/point
+        const GA_Offset ptoff = gdp->appendPointOffset();
+        if(m_createpartprim_prm)
+            m_pParticleSystem->appendParticle(ptoff);
+
+        // Initialise particle properties
         if (GAisValid(srcptoff))
         {
-            gdp->setPos3(ptoff, m_pSourceGdp->getPos3(srcptoff));
-            if (m_sourcev_h.isValid())
-            {
-                particlev = m_sourcev_h.get(srcptoff);
-                particlev *= m_inheritvel_prm;
-                //m_v_h.set(ptoff, m_sourcev_h.get(srcptoff) * m_inheritvel_prm);
-            }
-            else
-                particlev = UT_Vector3(0, 0, 0);
-                //m_v_h.set(ptoff, UT_Vector3(0, 0, 0));
+            gdp->setPos3(ptoff, m_emitters(emitterIndex).gdp->getPos3(srcptoff));
+            m_emitters(emitterIndex).refmap.copyValue(GA_ATTRIB_POINT, ptoff, GA_ATTRIB_POINT, srcptoff);
+            // Init vel to N if there is nov in emitter
+            if(!m_emitters(emitterIndex).hasV && m_emitters(emitterIndex).hasN)
+                m_v_h.set(ptoff, m_N_h.get(ptoff));
 
-            particlev += UT_Vector3(m_vel_prm[0], m_vel_prm[1], m_vel_prm[2]);
-            particlev += UT_Vector3(SYSfastRandomZero(m_seed) * 2 * m_var_prm[0],
-                        SYSfastRandomZero(m_seed) * 2 * m_var_prm[1],
-                        SYSfastRandomZero(m_seed) * 2 * m_var_prm[2]);
+
+            // Add inherit vel and variance
+            particlev = m_v_h.get(ptoff);
+            particlev *= m_inheritvel_prm(emitterIndex);
+            particlev += m_vel_prm(emitterIndex);
+            if(m_var_prm(emitterIndex).maxComponent() > 0)
+                particlev += UT_Vector3(SYSfastRandomZero(m_seed) * 2,
+                        SYSfastRandomZero(m_seed) * 2, SYSfastRandomZero(m_seed) * 2) *
+                    m_var_prm(emitterIndex);
+
         }
         else
         {
-            gdp->setPos3(ptoff, drand48()-.5, drand48()-.5, drand48()-.5);
+            addError(SOP_ERR_INVALID_SRC, "No geometry for emitter");
+            return false;
         }
-
-        //cout << "DEBUG" << endl;
 
         // Init attributes:
         // id
@@ -712,231 +1122,346 @@ SOP_Phenomenon::birthParticle(double sampleTime)
         // Age
         m_age_h.set(ptoff, 0.0);
         // Life
-        m_life_h.set(ptoff, SYSmax(m_life_prm + (SYSfastRandomZero(m_seed) * 2 * m_lifevar_prm), 0.0));
+        m_life_h.set(ptoff, SYSmax(m_life_prm(emitterIndex) + 
+                    (SYSfastRandomZero(m_seed) * 2 * m_lifevar_prm(emitterIndex)), 
+                     0.0));
         // State
         char state = MOVING | BIRTH;
         m_state_h.set(ptoff, state);
         // Put particle in justBorn group if needed
-        if (m_justBornGrp_prm)
-            m_pJustBornGrp->addOffset(ptoff);
+        if (m_justborngrp_prm)
+            m_pjustborngrp->addOffset(ptoff);
+        // Put particle into groups
+        for(int i = 0; i < m_emitters(emitterIndex).groups.entries(); i++)
+        {
+            if(m_emitters(emitterIndex).srcgroups(i)->containsOffset(srcptoff))
+                m_emitters(emitterIndex).groups(i)->addOffset(ptoff);
+        }
+        if(m_emittersgrp_prm && m_emittersgrps(emitterIndex))
+            m_emittersgrps(emitterIndex)->addOffset(ptoff);
+
     }
+    
+    return true;
 }
 
-/// DEPRECATED
-int
-SOP_Phenomenon::moveParticle(GA_Offset ptoff, const UT_Vector3 &vel, double sampleTime)
+
+bool 
+SOP_Phenomenon::emit (const double sampleTime)
 {
-    // Update life
-    //fpreal32 age = m_age_h.get(ptoff);
-    //fpreal32 life = m_life_h.get(ptoff);
-    //age += m_tinc;
-    //m_age_h.set(ptoff, age); // Store back in point
-    //if (age >= life)
-        //return 0;               // The particle should die!
+    // FIXME: forces or initial vel is not applied to particles if Output
+    // Profile is not set
+    if(m_debug_prm > 2)
+        cout << "\t- Emit particles ..." << endl;
+    if( m_outputprofile_prm )
+        m_timer.addTiming( "Emit particles" );
 
+    for (int i = 0; i < m_emitters.entries(); i++)
+    {
+        // Dont emit from empty emitters
+        if(!m_emitters(i).enable || 
+                m_emitters(i).gdp == 0 || 
+                !m_emitters(i).gdp->getNumPoints())
+            continue;
+        //
+        // Birth particles
+        //
+        uint birthamount = 0;
+        bool randomemit = false;
+        // Emit from points
+        switch (m_emittype_prm(i))
+        {
+            case 0:
+                // Emit from Points
+                birthamount = m_birth_prm(i);
+                randomemit = m_emitrandom_prm(i);
+                break;
+            case 1: 
+                // Emit from all points
+                birthamount = m_emitters(i).gdp->getNumPoints();
+                m_emitters(i).sourceptnum = 0;
+                break;
+            default:
+                // No emission, just in case
+                m_emitters(i).sourceptnum = 0;
+                birthamount = 0;
+        }
+        if(m_debug_prm > 2)
+        {
+            cout << "\t\t- Emitter " << i << " emits " << birthamount << " particles" << endl;
+        }
+        for (int pIt = 0; pIt < birthamount; pIt++)
+        {
+            if(!birthParticle(i, sampleTime, randomemit))
+                return false;
+        }
 
-    // Update vel
-    // Adjust the velocity (based on the force) - of course, the multiplies
-    // can be pulled out of the loop...
-    //UT_Vector3 vel = m_v_h.get(ptoff);
-    //vel += m_tinc * force;
-    m_v_h.set(ptoff, vel);
+    }
 
+    if( m_outputprofile_prm )
+        m_timer.stopTimer( "Emit particles" );
 
-    //
-    // Evaluate collisions
-    //
-/*
- *    if (m_pCollider)
- *    {
- *        UT_Vector3 dir = vel * tinc;
- *
- *        // here, we only allow hits within the length of the velocity vector
- *        GU_RayInfo info(dir.normalize());
- *
- *        UT_Vector3 start = gdp->getPos3(ptoff);
- *        if (m_pCollider->sendRay(start, dir, info) > 0)
- *            return 0;	// We hit something, so kill the particle
- *    }
- */
+    return true;
+}
 
-    //
-    // Update position
-    //
-    UT_Vector3 pos = gdp->getPos3(ptoff);
-    pos += m_tinc * vel;
-    gdp->setPos3(ptoff, pos);
-
-
-    return 1;
+bool
+SOP_Phenomenon::shouldMultiThread()
+{
+    // TODO: muktithreading should be disabled if profiling is enabled. Put it
+    // into output profile parm help.
+    return !m_nomulti_prm && m_particles_splitrange->canMultiThread();
 }
 
 void
+SOP_Phenomenon::processParticlesSingleThread()
+{
+    cout << "Using single thread" << endl;
+    for (GA_Iterator it(m_particles_range); !it.atEnd(); ++it)
+    {
+        GA_Offset ptOffset = it.getOffset();
+        if(!processParticle(ptOffset))
+        {
+            addError(SOP_ERR_INVALID_SRC, "Error processing particle");
+            return;
+        }
+    }
+}
+
+void
+SOP_Phenomenon::processParticlesPartial(const UT_JobInfo &info)
+{
+#ifdef DEBUG
+    /*
+     *info.lock();
+     *    cout << "Job: " << info.job() << endl;
+     *    GA_Range jobRange = m_particles_splitrange->getJobElementRange(info);
+     *    cout << "\tStart point:" << jobRange.begin().getIndex() << ", end: " <<  jobRange.end().getIndex() << endl;
+     *info.unlock();
+     */
+#endif
+    
+    for (GA_Iterator it(m_particles_splitrange->getJobElementRange(info)); !it.atEnd(); ++it)
+    {
+        GA_Offset ptOffset = it.getOffset();
+        if(!processParticle(ptOffset))
+        {
+            addError(SOP_ERR_INVALID_SRC, "Error processing particle");
+            return;
+        }
+    }
+}
+
+bool
+SOP_Phenomenon::processParticle(const GA_Offset ptOffset)
+{
+    if( m_outputprofile_prm )
+        m_timer.resumeTimer( "Update particles" );
+
+    ParticleProperties properties;
+    updateParticleProperties(properties, ptOffset);
+
+    //
+    // Age, life and death
+    //
+    if (properties.age >= properties.life)
+    {
+        m_pDeadParticles_grp->addOffset(ptOffset); // The particle should die!
+        properties.state |= DEATH;
+        updateParticleAttributes(properties, ptOffset);
+        return true;
+    }
+    if((properties.state & BIRTH) == BIRTH && properties.age > (m_tinc * 1.1))
+    {
+        properties.state &= ~BIRTH; 
+    }
+    if( m_outputprofile_prm )
+        m_timer.stopTimer( "Update particles" );
+    //if((properties.state & BIRTH) == BIRTH)
+    //cout << "Particle " << i << " is just born" << endl;
+
+    //
+    // Update forces and velocities from fields. Apply drag
+    //
+    if ((properties.state & MOVING) == MOVING)
+    {
+        // Sample all force fields
+        //
+        // Gravity is special, it parameter value represent the
+        // acceleration directly. It is update in initTimeStep().
+        //properties.force.assign(m_gravity_prm[0], m_gravity_prm[1], m_gravity_prm[2]);
+        if( m_outputprofile_prm )
+            m_timer.resumeTimer( "Update particles forces" );
+
+        properties.vel -= m_goalvel_prm;
+        properties.vel += m_gravity + ( m_tinc * (properties.force / properties.mass) ); 
+        if(!m_ignoredrag_prm)
+            properties.vel *= SYSexp(-(properties.drag / properties.mass) * m_tinc);
+        properties.vel += m_goalvel_prm;
+
+        if( m_outputprofile_prm )
+            m_timer.stopTimer( "Update particles forces" );
+    }
+
+    //
+    // Advect particles
+    //
+    if ((properties.state & MOVING) == MOVING)
+    {
+        properties.pos += m_tinc * properties.vel;
+    }
+
+    //
+    // Collisions
+    //
+    bool hasCollided = false; // Is already collided with something
+    if ((properties.state & MOVING) == MOVING)
+    {
+        if( m_outputprofile_prm )
+            m_timer.resumeTimer( "Solve particles collisions" );
+        // Ground
+        if(!hasCollided && m_useground_prm && 
+                solveGroundCollision(properties, m_groundheight_prm))
+        {
+            hasCollided = true;
+        }
+        // Domain
+        if(!hasCollided && m_usedomain_prm && solveDomainCollision(properties))
+        {
+            hasCollided = true;
+        }
+        // Collision volumes
+
+        if( m_outputprofile_prm )
+            m_timer.stopTimer( "Solve particles collisions" );
+    }
+
+
+    //
+    // Update attributes and state
+    //
+    if( m_outputprofile_prm )
+        m_timer.resumeTimer( "Update particles" );
+
+    if (hasCollided)
+        properties.state |= COLLIDED;
+    else
+        properties.state &= ~COLLIDED; 
+    if ((properties.state & DEATH) == DEATH)
+        m_pDeadParticles_grp->addOffset(ptOffset); // The particle should die!
+
+    updateParticleAttributes(properties, ptOffset);
+    if( m_outputprofile_prm )
+        m_timer.stopTimer( "Update particles" );
+
+    return true;
+}
+
+bool
 SOP_Phenomenon::timeStep(double sampleTime)
 {
-    int		        i;
-    double              nbirth=0;
-    float               nbirthFloat;
     //GEO_ParticleVertex	*pvtx, *next = 0;
 
     // Initialise data for time step
     initTimeStep();
 
-    // Get number of particle to birth in this sample
-    /*nbirth = prm_birthType ? (prm_birth / (chman->getSamplesPerSec())) : prm_birth;*/
-    nbirthFloat = m_birthType_prm ? m_birth_prm : ((float)m_birth_prm / (float)(chman->getSamplesPerSec())) ;
-    /*carryOnParticle = floor(nbirthFloat * 100000.0f) / 100000.0f;*/
-    if (!m_birthType_prm) // Emission per second
-    {
-        m_carryOnParticle += modf(nbirthFloat, &nbirth);
-        if (m_carryOnParticle >= 1)
-        {
-            nbirth ++;
-            m_carryOnParticle = 0;
-        }
-    }
-    else // Emission per frame
-    {
-        nbirth = (double)nbirthFloat;
-    }
-
-    if (error() >= UT_ERROR_ABORT)
-        return;
-
     //
-    // Birth particles
+    // Emit particles
     //
-    if(m_debug_prm > 2)
-    {
-        cout << "\t\tEmit particles ..." << endl;
-        cout << "\t\t\tEmit " << nbirth << " particles" << endl;
-        cout << "\t\t\tCarry on " << m_carryOnParticle << " particles" << endl;
-    }
-    for (i = 0; i < nbirth; i++)
-        birthParticle(sampleTime);
-
-    
-    
+    if(!emit(sampleTime))
+        return false;
 
     //
     // Process particles
     //
     if(m_debug_prm > 2)
     {
-        cout << "\t\tProcess particles ..." << endl;
+        cout << "\t- Process particles ..." << endl;
     }
-    // TODO: Pass this loop to multi threading
-    for (GA_Index i = 0; i < m_pParticleSystem->getNumParticles(); i++)
-    {
-        GA_Offset ptOffset = m_pParticleSystem->vertexPoint(i);
-        ParticleProperties properties;
-        updateParticleProperties(properties, ptOffset);
+    // Init ranges:
+    m_particles_range = gdp->getPointRange();
+    m_particles_splitrange = new GA_SplittableRange(m_particles_range);
 
-        //
-        // Age, life and death
-        //
-        if (properties.age >= properties.life)
-        {
-            m_pParticleSystem->deadParticle(i); // The particle should die!
-            properties.state |= DEATH;
-            updateParticleAttributes(properties, ptOffset);
-            continue;
-        }
-        if((properties.state & BIRTH) == BIRTH && properties.age > (m_tinc * 1.1))
-        {
-            properties.state &= ~BIRTH; 
-        }
-        //if((properties.state & BIRTH) == BIRTH)
-            //cout << "Particle " << i << " is just born" << endl;
-
-        //
-        // Update forces and velocities from fields
-        //
-        if ((properties.state & MOVING) == MOVING)
-        {
-            // Assign world gravity
-            properties.force.assign(m_gravity_prm[0], m_gravity_prm[1], m_gravity_prm[2]);
-            properties.vel += m_tinc * properties.force;
-        }
-
-        //
-        // Advect particles
-        //
-        if ((properties.state & MOVING) == MOVING)
-        {
-            properties.pos += m_tinc * properties.vel;
-        }
-
-        //
-        // Collisions
-        //
-        bool hasCollided = false; // Is already collided with something
-        if ((properties.state & MOVING) == MOVING)
-        {
-            // Ground
-            if(!hasCollided && m_useground_prm && 
-                    solveGroundCollision(properties, m_groundheight_prm))
-            {
-                hasCollided = true;
-            }
-            // Domain
-            if(!hasCollided && m_usedomain_prm && solveDomainCollision(properties))
-            {
-                hasCollided = true;
-            }
-            // Collision volumes
-        }
-
-
-        //
-        // Update attributes and state
-        //
-        if (hasCollided)
-            properties.state |= COLLIDED;
-        else
-            properties.state &= ~COLLIDED; 
-        if ((properties.state & DEATH) == DEATH)
-            m_pParticleSystem->deadParticle(i); // The particle should die!
-
-        updateParticleAttributes(properties, ptOffset);
-    }
+    if( m_outputprofile_prm )
+    processParticles();
+    if(error() >= UT_ERROR_ABORT)
+        return false;
 
     //
     // Remove death particles
     //
+    if( m_outputprofile_prm )
+        m_timer.resumeTimer( "Update particles" );
     if(m_debug_prm > 2)
     {
-        cout << "\t\tKill particles ..." << endl;
+        cout << "\t- Kill particles ..." << endl;
     }
-    m_pParticleSystem->deleteDead();
+    gdp->destroyPointOffsets(GA_Range(*m_pDeadParticles_grp));
+    if( m_outputprofile_prm )
+        m_timer.stopTimer( "Update particles" );
+
+    // Clear range
+    delete m_particles_splitrange;
+
+    return true;
 }
+
+void 
+SOP_Phenomenon::resetAttribsHandlers ()
+{
+    m_v_h.clear();
+    m_id_h.clear();
+    m_age_h.clear();
+    m_life_h.clear();
+    m_state_h.clear();
+    m_born_h.clear();
+    m_stuck_h.clear();
+    m_collided_h.clear();
+    m_split_h.clear();
+    m_hascollided_h.clear();
+    m_colN_h.clear();
+    m_speed_h.clear();
+    m_N_h.clear();
+    m_mass_h.clear();
+    m_drag_h.clear();
+}
+
 
 /** 
  * Init particle system
  * Reset GDP and all local data related to the particle system itself.
  */
-    void
-SOP_Phenomenon::initSystem()
+bool
+SOP_Phenomenon::initSystem(OP_Context &context)
 {
 //#ifdef DEBUG
     //cout << "Init particle system ..." << endl;
 //#endif
-    UT_String	 grp_name;
+    if(m_outputprofile_prm)
+        m_timer.reset("Reset system");
 
-    // Init particle system GDP
-    if (!gdp) gdp = new GU_Detail;
-    gdp->clearAndDestroy();
-
+    //
     // Init GDP
-    m_sourceNum = 0;
-    gdp->clearAndDestroy();
-    m_pParticleSystem = (GEO_PrimParticle *)gdp->appendPrimitive(GEO_PRIMPART);
-    m_pParticleSystem->clearAndDestroy();
+    //
+    //Lazily rebuild GDP until first sim step
+    if (!gdp) 
+        gdp = new GU_Detail;
 
-    // Init internal data:
+    gdp->clearAndDestroy();
+    if(m_createpartprim_prm)
+    {
+        m_pParticleSystem = (GEO_PrimParticle *)gdp->appendPrimitive(GEO_PRIMPART);
+        m_pParticleSystem->clearAndDestroy();
+    }
+
+    //
+    // Internal data
+    //
     m_particleIndexIt = 0;
 
+    //
     // Particles attributes
+    //
+    resetAttribsHandlers();
     m_id_h = GA_RWHandleI(gdp->addIntTuple(GA_ATTRIB_POINT, "id", 1));
     m_v_h = GA_RWHandleV3(gdp->addFloatTuple(GA_ATTRIB_POINT, "v", 3));
     if (m_v_h.isValid())
@@ -944,6 +1469,8 @@ SOP_Phenomenon::initSystem()
     m_life_h = GA_RWHandleF(gdp->addFloatTuple(GA_ATTRIB_POINT, "life", 1));
     m_age_h = GA_RWHandleF(gdp->addFloatTuple(GA_ATTRIB_POINT, "age", 1));
     m_state_h = GA_RWHandleI(gdp->addIntTuple(GA_ATTRIB_POINT, "pstate", 1, GA_Defaults(0), 0, 0, GA_STORE_INT8));
+    // Mass and drag
+
     // States
     if(m_stateattrs_prm)
     {
@@ -958,6 +1485,14 @@ SOP_Phenomenon::initSystem()
         m_split_h = GA_RWHandleI(gdp->addIntTuple(
                     GA_ATTRIB_POINT, "split", 1, GA_Defaults(0), 0, 0, GA_STORE_BOOL));
     }
+    else
+    {
+        m_born_h.clear();
+        m_dead_h.clear();
+        m_stuck_h.clear();
+        m_collided_h.clear();
+        m_split_h.clear();
+    }
     // Collision
     if(m_collisionattrs_prm)
     {
@@ -970,48 +1505,118 @@ SOP_Phenomenon::initSystem()
         if (m_colN_h.isValid())
             m_colN_h.getAttribute()->setTypeInfo(GA_TYPE_NORMAL);
     }
+    else
+    {
+        if(!m_stateattrs_prm)
+            m_collided_h.clear();
+        m_hascollided_h.clear();
+        m_colN_h.clear();
+    }
     // Misc
     if(m_speed_prm)
         m_speed_h = GA_RWHandleF(gdp->addFloatTuple(GA_ATTRIB_POINT, "speed", 1));
-
-
-    if (m_justBornGrp_prm)
+    else
+        m_speed_h.clear();
+    if(m_enableprevclr_prm)
     {
-        if (gdp->findPointGroup(m_justBornGrpName) == 0)
-            m_pJustBornGrp = gdp->newPointGroup(m_justBornGrpName, false);
+        m_srcclr_h.clear();
+        m_prevattrf_h.clear();
+        m_prevattrv_h.clear();
+        m_prevclr_h = GA_RWHandleV3(gdp->addFloatTuple(GA_ATTRIB_POINT, "Cd", 3));
+        if (m_prevclr_h.isValid())
+            m_prevclr_h.getAttribute()->setTypeInfo(GA_TYPE_COLOR);
+    }
+
+
+    //
+    // Groups
+    //
+    m_pDeadParticles_grp = gdp->createInternalElementGroup(GA_ATTRIB_POINT);
+    if (m_justborngrp_prm)
+    {
+        if (gdp->findPointGroup(m_justborngrp_name) == 0)
+            m_pjustborngrp = gdp->newPointGroup(m_justborngrp_name, false);
     }
     else
     {
-        m_pJustBornGrp = gdp->findPointGroup(m_justBornGrpName);
-        if(m_pJustBornGrp != 0)
+        m_pjustborngrp = gdp->findPointGroup(m_justborngrp_name);
+        if(m_pjustborngrp != 0)
         {
-            m_pJustBornGrp->clear();
-            gdp->destroyPointGroup(m_justBornGrpName);
-            m_pJustBornGrp = 0;
+            m_pjustborngrp->clear();
+            gdp->destroyPointGroup(m_justborngrp_name);
+            m_pjustborngrp = 0;
         }
     }
+    // Reset emitters groups
+    m_emittersgrps.clear();
 
-    m_carryOnParticle = 0;
+    //
+    // Init outliner
+    //
+    m_outliner.clear();
+    UT_String buf;
+    this->getFullPath(buf); 
+    double       curframe = context.getFrame();
+
+    m_outliner.sprintf("Outliner for simulation %s:\n", buf.buffer());
+    buf.sprintf("Start frame/time: %.2f / %.2f\n", curframe, m_now);
+    m_outliner += buf;
+    buf.sprintf("Step increment: %.2f\n", chman->getSampleStep());
+    m_outliner += buf;
+    buf.sprintf("Time increment: %.2f\n", m_tinc);
+    m_outliner += buf;
+
+    //
+    // Reset
+    //
+    // Next operations are only done when a system reset is needed.
+    m_reset = m_nowframe == m_start_prm;
+    
+
+
+
+    //
+    // Add emitters
+    //
+    if(m_reset)
+        if(!addEmitters(context))
+            return false;
+
+    // TODO: Add colliders
+
+    // TODO: add fields
+
+    // Show outliner
+    if (m_reset && m_outputoutliner_prm)
+    {
+        m_outliner.hardenIfNeeded();
+        cout << m_outliner.buffer() << endl << endl;
+    }
+
+    if(m_outputprofile_prm)
+    {
+        UT_String results;
+        m_timer.getResultsAsString(results);
+        cout << endl << "Simulation profile:" << endl;
+        cout << results.nonNullBuffer() << endl << endl;
+    }
+
+
+    return true;
+
 }
 
+// FIXME: si el emisior estareferenciando a un SOP, y el parametro esta vacio
+// peta
 OP_ERROR
 SOP_Phenomenon::cookMySop(OP_Context &context)
 {
-    double       currframe;
-    const        GU_Detail	*collision;
     /// Inputs changed flags
-    bool         changed0, changed1/*, changed2*/;
     ResetFlags   parmsdirty;
-    bool         useSourceCopy=false;
-    bool         updateSourceAttrs=false;
     /// Control user interruptions
     UT_Interrupt *pBoss = UTgetInterrupt();
     int          opId;
 
-
-//#ifdef DEBUG
-    //cout << "Init cook ..." << endl;
-//#endif
 
     // Before we do anything, we must lock our inputs.  Before returning,
     //	we have to make sure that the inputs get unlocked.
@@ -1026,19 +1631,18 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
     //	time the current frame changes).
     OP_Node::flags().setTimeDep(1);
 
-    // Grab channel manager to get time info
+    // Grab channelnd command manager to get time info
     chman = OPgetDirector()->getChannelManager();
+    cmdman = OPgetDirector()->getCommandManager();
     // Current time, frame and time increment
     m_now = context.getTime();
-    currframe = context.getFrame();
+    m_nowframe = context.getFrame();
     m_tinc = (chman->getSecsPerSample() * chman->getSampleStep()) / m_substeps_prm; 
-
+    
     // Start profiler
-    if(m_debug_prm == 4)
+    if(m_outputprofile_prm)
     {
-        if (m_timer != 0)
-            delete m_timer;
-        m_timer = new Profile();
+        m_timer.reset();
     }
 
     // Get domain transforms
@@ -1076,37 +1680,24 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
     //
     // Reset particle system
     //
-    if (currframe <= m_start_prm || !isGdpCorrectlyInitialised() || m_parmsdirty.system)
+    if (m_nowframe <= m_start_prm || !isGdpCorrectlyInitialised() || m_parmsdirty.system)
     {
-        //m_lastCookTime = m_start_prm;
-        m_lastCookTime = chman->getTime(m_start_prm);
-        initSystem();
         // Output simulation main settings
-        if (m_debug_prm > 0 && currframe == m_start_prm)
+        if (m_debug_prm > 0 && m_nowframe == m_start_prm)
         {
-            cout << "################################################################" << endl;
-            cout << "Start simulation for " << OP_Node::getName() << endl;
-            cout << "Start frame/time: " << currframe << "/" << m_now << endl;
-            cout << "Step increment: " <<  chman->getSampleStep() << endl;
-            cout << "Time increment: " << m_tinc << endl << endl;
-            // TODO: Add number of emitters, colliders and fields. If it is
-            // using ground and domain
+            cout << endl << "################################################################" << endl;
+            UT_String path;
+            this->getFullPath(path); 
+            cout << "Start simulation for " << path << endl;
         }
-        if(m_debug_prm == 4)
-            m_timer->addTiming("Reset simulation");
+        m_lastCookTime = chman->getTime(m_start_prm);
+        if (!initSystem(context))
+            return error();
+
     }
     //
     // Solve particle system
     //
-
-    //
-    // Rebuilds particle solving loop
-    //
-//#ifdef DEBUG
-    //cout << endl << "------------------------------" << endl;
-    //cout << "Do particle system solve from " << m_lastCookTime << " to " << m_now << endl;
-    //cout << "Time increment: " << m_tinc << endl;
-//#endif
     if(pBoss->opStart("Phenomenon starting simulation ...", 0, 0, &opId))
     {
         // This op caller is what allows op: style paths inside
@@ -1114,6 +1705,7 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
         // Ie, if you refer to a point cloud on another SOP, this
         // SOP needs to recook when the referred to SOP is coooked.
         OP_Caller caller(this);
+
 
         while(m_lastCookTime < m_now)
         {
@@ -1125,8 +1717,23 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
             // Progress and cooking interruption
             UT_AutoInterrupt        progress("Solving particles ...", pBoss);
             //UT_AutoInterrupt        progress("Solving particles ...");
+            if(m_outputprofile_prm)
+            {
+                UT_String profile_event;
+                profile_event.sprintf("Solving Frame %d", chman->getFrame(m_lastCookTime));
+                m_timer.reset(profile_event.steal());
+                m_timer.addTiming( "Update particles" );
+                m_timer.stopTimer( "Update particles" );
+                m_timer.addTiming( "Update particles forces" );
+                m_timer.stopTimer( "Update particles forces" );
+                m_timer.addTiming( "Solve particles collisions" );
+                m_timer.stopTimer( "Solve particles collisions" );
+            }
+
             for (int sample = 0; sample < m_substeps_prm; sample++)
             {
+
+
                 UT_String label;
                 label.sprintf("Solving step %d", sample+1);
                 UT_AutoInterrupt        stepprogress(label.buffer(), pBoss);
@@ -1135,117 +1742,17 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
                 {
                     cout << "\tSolve substep " << sample << " at time: " << m_lastCookTime << endl;
                 }
-                //#ifdef DEBUG
-                //cout << "\tSolve step " << sample << " at time : " << m_lastCookTime << endl;
-                //#endif
                 // Change context time
                 context.setTime(m_lastCookTime);
                 // Update parameters:
                 parmsdirty = updateParametersValues(m_lastCookTime );
+
+                //
                 // Update inputs (emitters, colliders, fields ...)
-                // TODO: At the moment inputs are only update at first sample
-                // Actions to take at the start of the frame. Only at the first
-                // sample
-                if(!sample)
+                //
+                if(!updateEmitters(sample, context))
                 {
-                    // Marks inputs geo as used
-                    useInputSource(0, changed0, false);
-                    useInputSource(1, changed1, false);
-                    // Set up our source information...
-                    if (changed0)
-                    {
-                        //#ifdef DEBUG
-                        //cout << "Init source geo ..." << endl;
-                        //#endif
-                        m_pOriginalSourceGdp = inputGeo(0, context);
-                        updateSourceAttrs = true;
-                        if (m_pOriginalSourceGdp == 0)
-                        {
-                            addError(SOP_ERR_INVALID_SRC, "");
-                            return error();
-                        }
-                    }
-                    // see if we need to create a copy of the source geometry
-                    if (m_randomEmit_prm)
-                        useSourceCopy = true;
-
-                    if (useSourceCopy && (m_pSourceCopyGdp.getNumPoints() == 0 || changed0))
-                    {
-                        //#ifdef DEBUG
-                        //cout << "Copy  source geo ..." << endl;
-                        //#endif
-                        m_pSourceCopyGdp.clearAndDestroy();
-                        // FIXME: Is not better to make a duplicate here?
-                        //m_pSourceCopyGdp.copy(*m_pOriginalSourceGdp, GB_COPY_ONCE, false, true);
-                        const_cast<GU_Detail*>(m_pOriginalSourceGdp)->duplicate(m_pSourceCopyGdp);
-                    }
-
-                    // Random source geo
-                    if (m_randomEmit_prm)
-                    {
-                        m_pSourceCopyGdp.sortPointList((int)m_seed + int(m_lastCookTime * 150));
-                    }
-
-                    // Finally point source to copy if needed:
-                    if(useSourceCopy)
-                        m_pSourceGdp = &m_pSourceCopyGdp;
-                    else
-                    {
-                        m_pSourceGdp = m_pOriginalSourceGdp;
-                        m_pSourceCopyGdp.clearAndDestroy();
-                    }
-
-                    //
-                    // Update attributes from source
-                    //
-                    if(updateSourceAttrs)
-                    {
-                        //#ifdef DEBUG
-                        //cout << "Get attributes from source geo ..." << endl;
-                        //#endif
-                        // velocity
-                        //sourceVelAttr = source->findPointAttrib("v", sizeof(UT_Vector3),
-                        //GB_ATTRIB_VECTOR);
-                        m_sourcev_h = GA_ROHandleV3(m_pSourceGdp->findVelocityAttribute(GA_ATTRIB_POINT));
-
-                        // If there's no velocity, pick up the velocity from the normal
-                        if (m_sourcev_h.isInvalid())
-                        {
-                            //sourceVelAttr = source->findPointAttrib("N", sizeof(UT_Vector3),
-                            //GB_ATTRIB_VECTOR);
-                            //sourceVelAttr = source->findAttribute("v", [GA_ATTRIB_POINT], 3);
-                            m_sourcev_h = GA_ROHandleV3(m_pSourceGdp->findNormalAttribute(GA_ATTRIB_POINT));
-                        }
-
-                    }
-                    if(stepprogress.wasInterrupted())
-                        break;
-
-                    //
-                    // Setup collision object
-                    //
-                    if (changed1)
-                    {
-                        //#ifdef DEBUG
-                        //cout << "Prepare collision object ..." << endl;
-                        //#endif
-                        collision = inputGeo(1, context);
-                        if (collision)
-                        {
-                            m_pCollider = new GU_RayIntersect;
-                            m_pCollider->init(collision);
-                        }
-                        else m_pCollider = 0;
-                    }
-                    if(stepprogress.wasInterrupted())
-                        break;
-
-                    // Grab input group and notify handlers:
-                    if (cookInputGroups(context, 1) >= UT_ERROR_ABORT)
-                    {
-                        return error();
-                    }
-
+                    return error();
                 }
 
                 //
@@ -1258,24 +1765,22 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
                 // Update cooking time
                 m_lastCookTime += m_tinc;
 
-                if(m_debug_prm == 4)
-                {
-                    UT_String label;
-                    label.sprintf("Simulation step %d", sample+1);
-                    m_timer->addTiming(label.buffer());
-                }
 
+
+            }
+            if(m_outputprofile_prm)
+            {
+                UT_String results;
+                m_timer.getResultsAsString(results);
+                cout << endl << "Simulation profile:" << endl;
+                cout << results.nonNullBuffer() << endl << endl;
             }
             if(progress.wasInterrupted())
                 break;
 
-            if (m_pCollider) delete m_pCollider;
         }
     }
     pBoss->opEnd(opId);
-//#ifdef DEBUG
-    //cout << "------------------------------"  << endl << endl;
-//#endif
     // Highlight all the birthed particles.  This call also clears the
     // selection at the beginning.  The argument "GU_SPoint" indicates
     // that we want a point selection.
@@ -1284,18 +1789,6 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
     //m_lastCookTime = m_now;
     context.setTime(m_now);
 
-    if(m_debug_prm == 4)
-    {
-        std::string results;
-        m_timer->getResultsAsString(results);
-        cout << endl << "Simulation profile:" << endl;
-        cout << results << endl << endl;
-        delete m_timer;
-        m_timer = 0;
-    }
-
-    //delete m_progress;
-
     unlockInputs();
     return error();
 }
@@ -1303,9 +1796,6 @@ SOP_Phenomenon::cookMySop(OP_Context &context)
 OP_ERROR	
 SOP_Phenomenon::cookMyGuide1(OP_Context &context)
 {
-//#ifdef DEBUG
-    //cout << "Init cook guide 1 ..." << endl;
-//#endif
     // Init guide geo
     if (lockInputs(context) >= UT_ERROR_ABORT) return error();
     //float now = context.getTime();
@@ -1388,10 +1878,16 @@ SOP_Phenomenon::inputLabel(unsigned inum) const
 void
 SOP_Phenomenon::initTimeStep()
 {
-    m_pJustBornGrp = gdp->findPointGroup(m_justBornGrpName);
-    if(m_pJustBornGrp != 0)
+    // Gravity
+    m_gravity.assign(m_gravity_prm[0] * m_tinc, m_gravity_prm[1] * m_tinc, m_gravity_prm[2] * m_tinc);
+    // Reset groups
+    // Dead group
+    m_pDeadParticles_grp->clear();
+    // Just born group
+    m_pjustborngrp = gdp->findPointGroup(m_justborngrp_name);
+    if(m_pjustborngrp != 0)
     {
-        m_pJustBornGrp->clear();
+        m_pjustborngrp->clear();
     }
 }
 
@@ -1422,69 +1918,118 @@ SOP_Phenomenon::updateParametersValues (double now)
     // Get parameters values:
     //GROUP(m_sourceGrpName_prm);
     // Top layer
-    m_start_prm        = evalInt("start", 0, 0);
-    m_substeps_prm     = evalInt("substeps", 0, 0);
+        m_start_prm        = evalInt("start", 0, 0);
     // Emitter
-    m_randomEmit_prm   = evalInt("randomEmit", 0, 0);
-    m_birthType_prm    = evalInt("birthType", 0, 0);
-    m_birth_prm        = evalInt("birth", 0, now);
-    m_justBornGrp_prm  = evalInt("justBornGrp", 0, 0);
-    m_life_prm         = evalFloat("life", 0, now);
-    m_lifevar_prm      = evalFloat("lifevar", 0, now);
-    m_inheritvel_prm   = evalFloat("inheritvel", 0, now);
-    m_vel_prm[0]       = evalFloat("vel", 0, now);
-    m_vel_prm[1]       = evalFloat("vel", 1, now);
-    m_vel_prm[2]       = evalFloat("vel", 2, now);
-    m_var_prm[0]       = evalFloat("var", 0, now);
-    m_var_prm[1]       = evalFloat("var", 1, now);
-    m_var_prm[2]       = evalFloat("var", 2, now);
+        m_nemitters_prm  = evalInt("emitters", 0, 0);
+        m_enableemitter_prm.clear(); m_enableemitter_prm.resize(m_nemitters_prm);
+        m_emituseinput_prm.clear(); m_emituseinput_prm.resize(m_nemitters_prm);
+        m_emittype_prm.clear(); m_emittype_prm.resize(m_nemitters_prm);
+        m_birth_prm.clear(); m_birth_prm.resize(m_nemitters_prm);
+        m_emitrandom_prm.clear(); m_emitrandom_prm.resize(m_nemitters_prm);
+        m_emitattr_prm.clear(); m_emitattr_prm.resize(m_nemitters_prm);
+        m_life_prm.clear(); m_life_prm.resize(m_nemitters_prm);
+        m_lifevar_prm.clear(); m_lifevar_prm.resize(m_nemitters_prm);
+        m_inheritvel_prm.clear(); m_inheritvel_prm.resize(m_nemitters_prm);
+        m_vel_prm.clear(); m_vel_prm.resize(m_nemitters_prm);
+        m_var_prm.clear(); m_var_prm.resize(m_nemitters_prm);
+        m_emitsoppath_prm.clear(); m_emitsoppath_prm.resize(m_nemitters_prm);
+        m_inheritattribs_prm.clear(); m_inheritattribs_prm.resize(m_nemitters_prm);
+        m_inheritgroups_prm.clear(); m_inheritgroups_prm.resize(m_nemitters_prm);
+        for(int i = 1; i <= m_nemitters_prm; i++)
+        {
+            m_enableemitter_prm.insert(evalIntInst("enableemitter_#", &i, 0, now), i-1);
+            m_emituseinput_prm.insert(evalIntInst("emituseinput_#", &i, 0, 0), i-1);
+            m_emittype_prm.insert(evalIntInst("emittype_#", &i, 0, 0), i-1);
+            m_birth_prm.insert(evalIntInst("birth_#", &i, 0, now), i-1);
+            m_emitrandom_prm.insert(evalIntInst("emitrandom_#", &i, 0, 0), i-1);
+            m_life_prm.insert(evalFloatInst("life_#", &i, 0, now), i-1);
+            m_lifevar_prm.insert(evalFloatInst("lifevar_#", &i, 0, now), i-1);
+            m_inheritvel_prm.insert(evalFloatInst("inheritvel_#", &i, 0, now), i-1);
+            m_vel_prm.insert(UT_Vector3(
+                        evalFloatInst("vel_#", &i, 0, now),
+                        evalFloatInst("vel_#", &i, 1, now),
+                        evalFloatInst("vel_#", &i, 2, now)
+                        ), i-1);
+            m_var_prm.insert(UT_Vector3(
+                        evalFloatInst("var_#", &i, 0, now),
+                        evalFloatInst("var_#", &i, 1, now),
+                        evalFloatInst("var_#", &i, 2, now)
+                        ), i-1);
+            evalStringInst("emitsoppath_#", &i, m_emitsoppath_prm(i-1), 0, 0);
+            evalStringInst("emitattr_#", &i, m_emitattr_prm(i-1), 0, 0);
+            evalStringInst("inheritattribs_#", &i, m_inheritattribs_prm(i-1), 0, 0);
+            evalStringInst("inheritgroups_#", &i, m_inheritgroups_prm(i-1), 0, 0);
+        }
+
     // Colliders
     // Fields
     // Simulation
-    m_gravity_prm[0]       = evalFloat("gravity", 0, now);
-    m_gravity_prm[1]       = evalFloat("gravity", 1, now);
-    m_gravity_prm[2]       = evalFloat("gravity", 2, now);
-    m_useground_prm        = evalInt("useground", 0, 0);
-    m_groundheight_prm     = evalFloat("groundheight", 0, now);
-    m_groundbehaviour_prm  = evalInt("groundbehaviour", 0, 0);
-    m_groundroughness_prm  = evalFloat("groundroughness", 0, now);
-    m_groundbounciness_prm = evalFloat("groundbounciness", 0, now);
-    m_groundfriction_prm   = 1 - evalFloat("groundfriction", 0, now);
-    m_usedomain_prm        = evalInt("usedomain", 0, 0);
-    m_domaincenter_prm[0]  = evalFloat("domaincenter", 0, now);
-    m_domaincenter_prm[1]  = evalFloat("domaincenter", 1, now);
-    m_domaincenter_prm[2]  = evalFloat("domaincenter", 2, now);
-    m_domainrotate_prm[0]  = evalFloat("domainrotate", 0, now);
-    m_domainrotate_prm[1]  = evalFloat("domainrotate", 1, now);
-    m_domainrotate_prm[2]  = evalFloat("domainrotate", 2, now);
-    m_domainsize_prm[0]    = evalFloat("domainsize", 0, now);
-    m_domainsize_prm[1]    = evalFloat("domainsize", 1, now);
-    m_domainsize_prm[2]    = evalFloat("domainsize", 2, now);
-    m_domainx_prm          = evalInt("domainx", 0, 0);
-    m_domainnegx_prm       = evalInt("domainnegx", 0, 0);
-    m_domainy_prm          = evalInt("domainy", 0, 0);
-    m_domainnegy_prm       = evalInt("domainnegy", 0, 0);
-    m_domainz_prm          = evalInt("domainz", 0, 0);
-    m_domainnegz_prm       = evalInt("domainnegz", 0, 0);
-    m_domainbehaviour_prm  = evalInt("domainbehaviour", 0, 0);
-    m_domainroughness_prm  = evalFloat("domainroughness", 0, now);
-    m_domainbounciness_prm = evalFloat("domainbounciness", 0, now);
-    m_domainfriction_prm   = 1 - evalFloat("domainfriction", 0, now);
+        m_gravity_prm[0]       = evalFloat("gravity", 0, now);
+        m_gravity_prm[1]       = evalFloat("gravity", 1, now);
+        m_gravity_prm[2]       = evalFloat("gravity", 2, now);
+        m_useground_prm        = evalInt("useground", 0, 0);
+        m_groundheight_prm     = evalFloat("groundheight", 0, now);
+        m_groundbehaviour_prm  = evalInt("groundbehaviour", 0, 0);
+        m_groundroughness_prm  = evalFloat("groundroughness", 0, now);
+        m_groundbounciness_prm = evalFloat("groundbounciness", 0, now);
+        m_groundfriction_prm   = 1 - evalFloat("groundfriction", 0, now);
+        m_usedomain_prm        = evalInt("usedomain", 0, 0);
+        m_domaincenter_prm[0]  = evalFloat("domaincenter", 0, now);
+        m_domaincenter_prm[1]  = evalFloat("domaincenter", 1, now);
+        m_domaincenter_prm[2]  = evalFloat("domaincenter", 2, now);
+        m_domainrotate_prm[0]  = evalFloat("domainrotate", 0, now);
+        m_domainrotate_prm[1]  = evalFloat("domainrotate", 1, now);
+        m_domainrotate_prm[2]  = evalFloat("domainrotate", 2, now);
+        m_domainsize_prm[0]    = evalFloat("domainsize", 0, now);
+        m_domainsize_prm[1]    = evalFloat("domainsize", 1, now);
+        m_domainsize_prm[2]    = evalFloat("domainsize", 2, now);
+        m_domainx_prm          = evalInt("domainx", 0, 0);
+        m_domainnegx_prm       = evalInt("domainnegx", 0, 0);
+        m_domainy_prm          = evalInt("domainy", 0, 0);
+        m_domainnegy_prm       = evalInt("domainnegy", 0, 0);
+        m_domainz_prm          = evalInt("domainz", 0, 0);
+        m_domainnegz_prm       = evalInt("domainnegz", 0, 0);
+        m_domainbehaviour_prm  = evalInt("domainbehaviour", 0, 0);
+        m_domainroughness_prm  = evalFloat("domainroughness", 0, now);
+        m_domainbounciness_prm = evalFloat("domainbounciness", 0, now);
+        m_domainfriction_prm   = 1 - evalFloat("domainfriction", 0, now);
     // Solver
-    m_seed_prm         = evalInt("seed", 0, 0);
-    m_maxparticles_prm = evalInt("maxparticles", 0, 0);
-    m_goalvel_prm      = evalFloat("goalvel", 0, now);
-    m_debug_prm        = evalInt("debug", 0, 0);
+        m_substeps_prm       = evalInt("substeps", 0, 0);
+        m_seed_prm           = evalInt("seed", 0, now);
+        m_ignoremass_prm     = evalInt("ignoremass", 0, 0);
+        m_mass_prm           = evalFloat("mass", 0, now);
+        m_ignoredrag_prm     = evalInt("ignoredrag", 0, 0);
+        m_drag_prm           = evalFloat("drag", 0, now);
+        m_maxparticles_prm   = evalInt("maxparticles", 0, 0);
+        m_goalvel_prm        = evalFloat("goalvel", 0, now);
+        m_createpartprim_prm = evalInt("createpartprim", 0, 0);
+        m_nomulti_prm        = evalInt("nomulti", 0, 0);
+        m_debug_prm          = evalInt("debug", 0, 0);
+        m_outputoutliner_prm = evalInt("outputoutliner", 0, 0);
+        m_showoutliner_prm   = evalInt("showoutliner", 0, 0);
+        m_outputprofile_prm  = evalInt("outputprofile", 0, 0);
     // Attributes
-    m_stateattrs_prm     = evalInt("stateattrs", 0, 0);
-    m_collisionattrs_prm = evalInt("collisionattrs", 0, 0);
-    m_speed_prm          = evalInt("speed", 0, 0);
+        m_stateattrs_prm     = evalInt("stateattrs", 0, 0);
+        m_collisionattrs_prm = evalInt("collisionattrs", 0, 0);
+        m_speed_prm          = evalInt("speed", 0, 0);
+        // Groups
+            m_justborngrp_prm  = evalInt("justborngrp", 0, 0);
+            m_emittersgrp_prm  = evalInt("emittersgrp", 0, 0);
+            evalString(m_emittersgrpprefix_prm, "emittersgrpprefix", 0, 0);
         // CVEX
     // Visualization
-    m_enableguides_prm = evalInt("enableguides", 0, 0);
-    m_groundsize_prm   = evalInt("groundsize", 0, 0);
-    m_grounddiv_prm    = evalInt("grounddiv", 0, 0);
-    m_domaindiv_prm    = evalInt("domaindiv", 0, 0);
+        m_enableguides_prm        = evalInt("enableguides", 0, 0);
+        m_groundsize_prm          = evalInt("groundsize", 0, 0);
+        m_grounddiv_prm           = evalInt("grounddiv", 0, 0);
+        m_domaindiv_prm           = evalInt("domaindiv", 0, 0);
+        m_enableprevclr_prm       = evalInt("enableprevclr", 0, 0);
+        m_prevclrattr_prm         = evalInt("prevclrattr", 0, 0);
+        m_prevclrattrremapmin_prm = evalFloat("prevclrattrremap", 0, now);
+        m_prevclrattrremapmax_prm = evalFloat("prevclrattrremap", 1, now);
+        m_prevclrramppresets_prm  = evalInt("prevclrramppresets", 0, 0);
+        evalString(m_prevclrcustomattr_prm, "prevclrcustomattr", 0, 0);
+        updateRampFromMultiParm(now, getParm("prevclrramp"), m_prevclrramp_prm);
+        
 
     return flags;
 }
@@ -1492,14 +2037,25 @@ SOP_Phenomenon::updateParametersValues (double now)
 bool 
 SOP_Phenomenon::isGdpCorrectlyInitialised ()
 {
-    GA_Stat stats;
-    gdp->stat(stats);
-    if(!stats.getPrimitiveCount())
-        return false;
-    if(!stats.getPrimitiveTypeCount("Part"))
-        return false;
-    if(gdp->pointAttribs().entries() < 6)
-        return false;
+    //GA_Stat stats;
+    //gdp->stat(stats);
+    //if(!stats.getPrimitiveCount())
+        //return false;
+    //if(!stats.getPrimitiveTypeCount("Part"))
+        //return false;
+    //if(gdp->pointAttribs().entries() < 6)
+        //return false;
+    //if(m_id_h.isInvalid())
+        //return false;
+    //if(m_v_h.isInvalid())
+        //return false;
+    //if(m_life_h.isInvalid())
+        //return false;
+    //if(m_age_h.isInvalid())
+        //return false;
+    //if(m_state_h.isInvalid())
+        //return false;
+
     
     return true;
 }
@@ -1514,6 +2070,25 @@ SOP_Phenomenon::updateParticleProperties (ParticleProperties &properties, const 
     properties.vel   = m_v_h.get(ptOffset);
     properties.pos   = gdp->getPos3(ptOffset);
     properties.state = m_state_h.get(ptOffset);;
+    // Optional attributes that can exists in the particles and affect the
+    // solver
+    if(!m_ignoremass_prm)
+    {
+        properties.mass = m_mass_prm;
+        if(m_mass_h.isValid())
+            properties.mass *= m_mass_h.get(ptOffset);
+        properties.mass = SYSmax(properties.mass, 1e-4); // Ensure mass is never zero
+    }
+    else
+        properties.mass = 1;
+    if(!m_ignoredrag_prm)
+    {
+        properties.drag = m_drag_prm;
+        if(m_drag_h.isValid())
+            properties.drag *= m_drag_h.get(ptOffset);
+    }
+    else
+        properties.drag = 0;
 }
 
 void 
@@ -1554,6 +2129,8 @@ SOP_Phenomenon::updateParticleAttributes (const ParticleProperties &properties, 
     // Misc
     if(m_speed_prm)
         m_speed_h.set(ptOffset, properties.vel.length());
+    if(m_enableprevclr_prm)
+        setParticlePrevClr(ptOffset, properties);
 }
 
 
@@ -1607,7 +2184,7 @@ SOP_Phenomenon::solveDomainCollision (ParticleProperties &properties)
     
     // Detect collision
     UT_Vector3 inDomainPos(properties.pos * m_domainNoScaleInverseXform);
-    UT_Vector3 inDomainVel(properties.pos * m_domainOnlyRotInverseXform);
+    //UT_Vector3 inDomainVel(properties.pos * m_domainOnlyRotInverseXform);
     UT_Vector3 colN(0.0, 0.0, 0.0);
     bool collided = false;
     // X
@@ -1825,7 +2402,7 @@ SOP_Phenomenon::reflectVector (const UT_Vector3 &incident, const UT_Vector3 &nor
 }
 
 void 
-SOP_Phenomenon::solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 colN, const fpreal32 bounciness,
+SOP_Phenomenon::solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 &colN, const fpreal32 bounciness,
         const fpreal32 friction, const float goalvel, const float roughness)
 {
     vel = vel.length() * reflectVector(vel, colN);
@@ -1836,16 +2413,570 @@ SOP_Phenomenon::solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 colN, const
         if(roughness)
         {
             UT_Matrix3 roughRot(1);
-            UT_Vector3 axis(colN);
-            // TODO: optimize roughness, do I need the extra axis vectors, or I
-            // can const_cast colN, lets see if the axis vector is modified
-            float randRot = TO_RAD(SYSfit(SYSfastRandom(m_seed), 0, 1, -roughness, roughness));
-            cout << "Random rot: " << randRot << endl;
-            roughRot.rotate(axis, TO_RAD(SYSfit(SYSfastRandom(m_seed), 0, 1, -roughness, roughness)));
+            roughRot.rotate(const_cast<UT_Vector3&>(colN), TO_RAD(SYSfit(SYSfastRandom(m_seed), 0, 1, -roughness, roughness)));
             vel = (((vel - vN) * roughRot) * friction) + (vN * bounciness);
         }
         else
             vel = ((vel - vN) * friction) + (vN * bounciness);
     }
-    //vel = (vel - vN)  + vN;
+}
+
+bool
+SOP_Phenomenon::addEmitters(OP_Context &context)
+{
+    UT_String msg;
+    if(m_debug_prm > 1)
+        cout << "Adding emitters ..." << endl;
+    // Clear emitters list
+    m_emitters.clear();
+    m_emitters.resize(m_nemitters_prm);
+    m_emittersgrps.clear();
+    m_emittersgrps.resize(m_nemitters_prm);
+    // Outliner
+    UT_String buf;
+    m_outliner += "\n- Emitters:\n";
+
+    for (int i = 0; i < m_nemitters_prm; i ++)
+    {
+        msg.sprintf("Emitter %d", i);
+        Emitter emitter;
+        OP_Node *tmp_node;
+
+        // Init emitter
+        emitter.enable = m_enableemitter_prm(i);
+        //emitter.groups.clear();
+        //emitter.srcgroups.clear();
+
+        // Get source gdp
+        if(m_emituseinput_prm(i))
+        {
+            tmp_node = this->getInput(EMITTER);
+            if(tmp_node)
+            {
+                UT_String path;
+                tmp_node->getFullPath(path);
+                emitter.sopnode = getSOPNode(path);
+                if (!emitter.sopnode)
+                {
+                    addError(SOP_ERR_INVALID_SRC, msg.buffer());
+                    return false;
+                }
+
+            }
+            else
+            {
+                addError(SOP_ERR_INVALID_SRC, msg.buffer());
+                return false;
+            }
+            bool changed;
+            useInputSource(0, changed, false);
+        }
+        else
+        {
+            emitter.sopnode = getSOPNode(m_emitsoppath_prm(i));
+            if(!emitter.sopnode)
+            {
+                emitter.enable = false;
+                m_emitters.insert(emitter, i);
+                continue;
+            }
+            addExtraInput(emitter.sopnode, OP_INTEREST_DATA); 
+        }
+
+        if(!emitter.enable)
+        {
+            emitter.enable = false;
+            m_emitters.insert(emitter, i);
+            continue;
+        }
+
+        emitter.gdp = emitter.sopnode->getCookedGeo(context);
+        if(emitter.gdp == 0)
+        {
+            addError(SOP_ERR_INVALID_SRC, msg.buffer());
+            return false;
+        }
+
+        // Add emitter groups if needed
+        if(m_emittersgrp_prm)
+        {
+            UT_String name;
+            name.sprintf("%s%d", m_emittersgrpprefix_prm.buffer(), i);
+            m_emittersgrps.insert(gdp->createElementGroup(GA_ATTRIB_POINT, name.buffer()), i);
+            if(!m_emittersgrps(i))
+            {
+                addError(SOP_ERR_INVALID_SRC, name.buffer());
+                return false;
+            }
+        }
+
+        // insert emitter
+        m_emitters.insert(emitter, i);
+        if(m_debug_prm > 2)
+        {
+            UT_String path;
+            emitter.sopnode->getFullPath(path);
+            cout << "\tAdding emitter " << i << ", from " << path << endl;
+        }
+        // Outliner
+        buf.sprintf("%*c- %d:\n", 2, ' ', i);
+        m_outliner += buf;
+        UT_String path;
+        emitter.sopnode->getFullPath(path);
+        buf.sprintf("%*cSource geometry from %s\n", 4, ' ', path.buffer());
+        m_outliner += buf;
+        if(!m_emittype_prm(i))
+            buf.sprintf("%*cEmit from points\n", 4, ' ');
+        else
+            buf.sprintf("%*cEmit from all points\n", 4, ' ');
+        m_outliner += buf;
+        if(m_emitattr_prm(i).length() > 0)
+        {
+            GA_ROAttributeRef emitattr_r =  emitter.gdp->findPointAttribute(m_emitattr_prm(i).buffer());
+            if(emitattr_r.isValid() && emitattr_r.getTupleSize() == 1)
+            {
+                buf.sprintf("%*cEmit from attribute: %s\n", 4, ' ', emitattr_r.getAttribute()->getName());
+            }
+            else
+                buf.sprintf("%*cEmit attribute %s not found or invalid\n", 4, ' ', m_emitattr_prm(i).buffer());
+            m_outliner += buf;
+        }
+
+        if(!updateEmitter(i))
+            return false;
+    }
+
+    return true;
+}
+
+bool
+SOP_Phenomenon::updateEmitters(const uint sample, const OP_Context &context)
+{
+    if(m_debug_prm > 1)
+        cout << "\t- Updating emitters ..." << endl;
+    if( m_outputprofile_prm )
+        m_timer.addTiming("Update emitters");
+    for(int i = 0; i < m_emitters.entries(); i++)
+    {
+        if(!m_emitters(i).accurateEmission && sample > 0)
+            continue;
+
+        if(!(m_emitters(i).enable && m_enableemitter_prm(i)))
+            continue;
+
+        if(m_emituseinput_prm(i))
+        {
+            bool changed;
+            useInputSource(0, changed, false);
+        }
+        else
+        {
+            addExtraInput(m_emitters(i).sopnode, OP_INTEREST_DATA); 
+        }
+
+        m_emitters(i).gdp = m_emitters(i).sopnode->getCookedGeo(const_cast<OP_Context&>(context));
+        if (m_emitters(i).gdp == 0)
+        {
+            addError(SOP_ERR_INVALID_SRC, "");
+            return error();
+        }
+        // Emit attribute handlers
+        m_emitters(i).emitattrF_h.clear();
+        m_emitters(i).emitattrI_h.clear();
+        if(m_emitattr_prm(i).length() > 0)
+        {
+            GA_ROAttributeRef emitattr_r =  m_emitters(i).gdp->findPointAttribute(m_emitattr_prm(i).buffer());
+            if(emitattr_r.isValid() && emitattr_r.getTupleSize() == 1)
+            {
+                if(emitattr_r.getStorageClass() == GA_STORECLASS_FLOAT)
+                    m_emitters(i).emitattrF_h.bind(emitattr_r.getAttribute());
+                else if(emitattr_r.getStorageClass() == GA_STORECLASS_INT)
+                    m_emitters(i).emitattrI_h.bind(emitattr_r.getAttribute());
+            }
+        }
+        // Update emitter
+        if(!updateEmitter(i))
+            return false;
+    }
+
+    if( m_outputprofile_prm )
+        m_timer.stopTimer("Update emitters");
+
+    return true;
+}
+
+bool
+SOP_Phenomenon::updateEmitter(const uint index, const GU_Detail *emitterGdp)
+{
+    if(m_debug_prm > 2)
+        cout << "\t\t- Update emitter " << index << endl;
+    if(emitterGdp != 0)
+        m_emitters(index).gdp = emitterGdp;
+    // Whether or not to update attributes ref map or create it again
+    if(m_emitters(index).refmap.entries() > 0)
+    {
+        // Refmap already set with old source, replace it
+        m_emitters(index).refmap.replaceSource(*(m_emitters(index).gdp), false);
+    }
+    else
+    {
+        // Create refmap
+        // Create inherited attributes in particle system
+        m_emitters(index).refmap.bind(*gdp, *(m_emitters(index).gdp));
+        const GA_AttributeDict *dict = &(m_emitters(index).gdp->pointAttribs());
+        const GA_Attribute *atr;
+        UT_String name;
+        UT_String buf("    Inherit attributes: ");
+        for (GA_AttributeDict::iterator it = dict->begin(GA_SCOPE_PUBLIC);
+                !it.atEnd(); ++it)
+        {
+            atr = it.attrib();
+            name = atr->getName();
+            if (name.multiMatch(m_inheritattribs_prm(index)) && (atr->getAIFTuple() || atr->getAIFStringTuple()))
+            {
+                GA_RWAttributeRef ref;
+                if(!attrExistsInGdp(atr, gdp))
+                {
+                    ref = gdp->addPointAttrib(atr);
+                    if(m_debug_prm > 2)
+                        cout << "\t\t\t- Adding inherited attribute " << atr->getName() << endl;
+                    buf += atr->getName();
+                    buf += " ";
+                    // Bind handlers for well known attributes
+                    if(!strncmp(atr->getName(), "N", 1))
+                    {
+                        if(ref.isFloat() && ref.getTupleSize() == 3)
+                            m_N_h.bind(ref.getAttribute());
+                    }
+                    else if(!strncmp(atr->getName(), "mass", 4))
+                    {
+                        if(ref.isFloat() && ref.getTupleSize() == 1)
+                            m_mass_h.bind(ref.getAttribute());
+                    }
+                    else if(!strncmp(atr->getName(), "drag", 4))
+                    {
+                        if(ref.isFloat() && ref.getTupleSize() == 1)
+                            m_drag_h.bind(ref.getAttribute());
+                    }
+                    else {  }
+                    // Check if created attribute is going to used for preview
+                    if(!strcmp(atr->getName(), m_prevclrcustomattr_prm.buffer()))
+                    {
+                        if(ref.getStorageClass() == GA_STORECLASS_FLOAT &&
+                                ref.getTupleSize() == 1)
+                            m_prevattrf_h.bind(ref.getAttribute());
+                        else if(ref.getStorageClass() == GA_STORECLASS_FLOAT &&
+                                ref.getTupleSize() == 3)
+                            m_prevattrv_h.bind(ref.getAttribute());
+                    }
+                }
+                else
+                {
+                    // Cd is a special case. It can already exists if preview
+                    // color is used. In that case bind to srcCd attribute
+                    if(!strncmp(atr->getName(), "Cd", 2) && m_enableprevclr_prm)
+                    {
+                        UT_String srcCdName("srcCd");
+                        if(m_srcclr_h.isInvalid())
+                        {
+                            m_srcclr_h = GA_RWHandleV3(gdp->addFloatTuple(GA_ATTRIB_POINT, srcCdName.buffer(), 3));
+                            if (m_srcclr_h.isValid())
+                                m_srcclr_h.getAttribute()->setTypeInfo(GA_TYPE_COLOR);
+
+                        }
+                        ref = gdp->findPointAttribute( srcCdName.buffer());
+                    }
+                    else
+                        ref = gdp->findPointAttrib(*atr);
+                }
+                if(ref.isValid())
+                {
+                    m_emitters(index).refmap.append(ref.getAttribute(), atr);
+                    // Check if there is velocity and normal attribute, needed
+                    // of velocity initialisation
+                    if(!strncmp(ref.getAttribute()->getName(), "v", 1) && ref.isFloat() && ref.getTupleSize() == 3)
+                        m_emitters(index).hasV = true;
+                    if(!strncmp(ref.getAttribute()->getName(), "N", 1) && ref.isFloat() && ref.getTupleSize() == 3)
+                        m_emitters(index).hasN = true;
+                }
+                else
+                {
+                    UT_String errorMsg( "Can't map inherited attribute ");
+                    errorMsg += atr->getName();
+                    addError(SOP_ERR_INVALID_ATTRIBUTE_NAME, errorMsg.buffer());
+                    return false;
+                }
+
+            }
+        }
+        // Outliner
+        buf +="\n";
+        if(m_reset)
+            m_outliner += buf;
+    }
+
+    // Update inherited groups
+    GA_ElementGroup *ptgrp;
+    m_emitters(index).groups.clear();
+    m_emitters(index).srcgroups.clear();
+    UT_String buf = "    Inherit groups: ";
+    GA_FOR_ALL_POINTGROUPS	(m_emitters(index).gdp, ptgrp)
+    {
+        UT_String name(ptgrp->getName());
+        if(name.multiMatch(m_inheritgroups_prm(index)))
+        {
+            uint grpIt = m_emitters(index).groups.append();
+            m_emitters(index).groups(grpIt) = gdp->findPointGroup(name.buffer());
+            if(!m_emitters(index).groups(grpIt))
+            {
+                m_emitters(index).groups(grpIt) = gdp->createElementGroup(GA_ATTRIB_POINT, name.buffer());
+                if(!m_emitters(index).groups(grpIt))
+                {
+                    UT_String errorMsg( "Cant map inherited point group ");
+                    errorMsg += name;
+                    addError(SOP_ERR_BAD_POINTGROUP, errorMsg.buffer());
+                    return false;
+
+                }
+                buf += name;
+                buf += " ";
+            }
+            m_emitters(index).srcgroups.append(ptgrp);
+        }
+    }
+    // Outliner
+    buf +="\n";
+    if(m_reset)
+        m_outliner += buf;
+
+    return true;
+}
+
+
+bool 
+SOP_Phenomenon::attrExistsInGdp (const GA_Attribute *attr, const GU_Detail *targetGdp)
+{
+    GA_ROAttributeRef ref = targetGdp->findPointAttrib(*attr);
+    if(ref.isValid())
+    {
+        if(ref.getStorageClass() == attr->getStorageClass() &&
+                ref.getTupleSize() == attr->getTupleSize() &&
+                ref.getTypeInfo() == attr->getTypeInfo())
+            return true;
+        else
+            return false;
+    }
+    else
+        return false;
+
+    return false;
+}
+
+
+
+GA_Attribute  *
+SOP_Phenomenon::replicateAttrIntoGdp (const GA_Attribute *attr, GU_Detail *targetGdp)
+{
+    UT_String name(attr->getName());
+    GA_RWAttributeRef ref = targetGdp->addPointAttrib(attr);
+    if(ref.isValid())
+        return ref.getAttribute();
+    else
+        return 0;
+}
+
+bool 
+SOP_Phenomenon::approveUserFloatIntAttribsOnlyCB (const GA_Attribute * 	atr, void * data)
+{
+    if(atr->getTupleSize() != 1)
+        return false;
+    if(atr->getStorageClass() == GA_STORECLASS_INT || atr->getStorageClass() == GA_STORECLASS_FLOAT)
+        return true;
+    else
+        return false;
+
+    return false;
+}
+
+bool 
+SOP_Phenomenon::approveUserFloatIntScalarVectorAttribsOnlyCB (const GA_Attribute * 	atr, void * data)
+{
+    if(atr->getTupleSize() != 1)
+        return false;
+    if((atr->getStorageClass() == GA_STORECLASS_INT || atr->getStorageClass() == GA_STORECLASS_FLOAT)
+            &&
+            (atr->getTupleSize() == 1 || atr->getTupleSize() == 3)
+            )
+        return true;
+    else
+        return false;
+
+    return false;
+}
+
+
+int 
+SOP_Phenomenon::rampPresetsCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate)
+{
+    SOP_Phenomenon *sop = (SOP_Phenomenon *)data;
+    if(!sop)
+        return 0;
+    // Get ramps
+    UT_Ramp ramp;
+    sop->updateRampFromMultiParm(time, sop->getParm("prevclrramp"), ramp);
+    // Set ramp preset
+    float blue[] = {0.2, 0, 1, 1};
+    float cyan[] = {0, 0.85, 1, 1};
+    float green[] = {0, 1, 0.1, 1};
+    float yellow[] = {0.95, 1, 0, 1};
+    float red[] = {1, 0, 0, 1};
+    float magenta[] = {1, 0, 1, 1};
+    float white[] = {1, 1, 1, 1};
+    float black[] = {0, 0, 0, 1};
+    ramp.clearAndDestroy();
+    switch(index)
+    {
+        case 0:
+            // Blue To White
+            ramp.addNode(0, blue);
+            ramp.addNode(1, white);
+            break;
+        case 1:
+            // Infreared
+            ramp.addNode(0, blue);
+            ramp.addNode(0.25, cyan);
+            ramp.addNode(0.5, green);
+            ramp.addNode(0.75, yellow);
+            ramp.addNode(1, red);
+            break;
+        case 2:
+            // White To Red
+            ramp.addNode(0, white);
+            ramp.addNode(1, red);
+            break;
+        case 3:
+            // Grayscale
+            ramp.addNode(0, black);
+            ramp.addNode(1, white);
+            break;
+        case 4:
+            // Black body
+            ramp.addNode(0, black);
+            ramp.addNode(0.33, red);
+            ramp.addNode(0.66, yellow);
+            ramp.addNode(1, white);
+            break;
+        case 5:
+            // Two tone
+            ramp.addNode(0, cyan);
+            ramp.addNode(0.499, blue);
+            ramp.addNode(0.5, magenta);
+            ramp.addNode(0.501, red);
+            ramp.addNode(1, yellow);
+            break;
+        default:
+            // Grayscale
+            ramp.addNode(0, black);
+            ramp.addNode(1, white);
+            break;
+    }
+    // Update ramp
+    sop->updateMultiParmFromRamp(time, ramp, sop->getParm("prevclrramp"), false);
+
+    return 1;
+}
+
+void 
+SOP_Phenomenon::setParticlePrevClr (const GA_Offset ptOffset, const ParticleProperties &properties)
+{
+    if(m_prevclr_h.isValid())
+    {
+        float ramp_index, ramp_color[4];
+        UT_Vector3 color, accel;
+        switch(m_prevclrattr_prm)
+        {
+            case 0:
+                // Speed
+                ramp_index = SYSfit(properties.vel.length(), m_prevclrattrremapmin_prm,
+                        m_prevclrattrremapmax_prm, 0, 1);
+                m_prevclrramp_prm.rampLookup(ramp_index, ramp_color);
+                color.assign(ramp_color[0], ramp_color[1], ramp_color[2]);
+                break;
+            case 1:
+                // Age
+                ramp_index = SYSfit(properties.age, m_prevclrattrremapmin_prm,
+                        m_prevclrattrremapmax_prm, 0, 1);
+                m_prevclrramp_prm.rampLookup(ramp_index, ramp_color);
+                color.assign(ramp_color[0], ramp_color[1], ramp_color[2]);
+                break;
+            case 2:
+                // Age Normalized
+                ramp_index = properties.age / properties.life;
+                m_prevclrramp_prm.rampLookup(ramp_index, ramp_color);
+                color.assign(ramp_color[0], ramp_color[1], ramp_color[2]);
+                break;
+            case 3:
+                // Velocity
+                color = properties.vel;
+                color.assign(SYSabs(color(0)), SYSabs(color(1)), SYSabs(color(2)));
+                color.normalize();
+                break;
+            case 4:
+                // Acceleration amount
+                accel = m_gravity + (properties.force / properties.mass); 
+                ramp_index = SYSfit(accel.length(), m_prevclrattrremapmin_prm,
+                        m_prevclrattrremapmax_prm, 0, 1);
+                m_prevclrramp_prm.rampLookup(ramp_index, ramp_color);
+                color.assign(ramp_color[0], ramp_color[1], ramp_color[2]);
+                break;
+            case 5:
+                // Collision
+                ramp_index = float((properties.state & COLLIDED) == COLLIDED);
+                m_prevclrramp_prm.rampLookup(ramp_index, ramp_color);
+                color.assign(ramp_color[0], ramp_color[1], ramp_color[2]);
+                break;
+            case 6:
+                // Custom
+                if(m_prevattrf_h.isValid())
+                    ramp_index = SYSfit(m_prevattrf_h.get(ptOffset), m_prevclrattrremapmin_prm,
+                            m_prevclrattrremapmax_prm, 0, 1);
+                else if (m_prevattrv_h.isValid())
+                    ramp_index = SYSfit(m_prevattrv_h.get(ptOffset).length(), m_prevclrattrremapmin_prm,
+                            m_prevclrattrremapmax_prm, 0, 1);
+                else
+                    break;
+
+                m_prevclrramp_prm.rampLookup(ramp_index, ramp_color);
+                color.assign(ramp_color[0], ramp_color[1], ramp_color[2]);
+                break;
+
+            default:
+                break;
+                // Nothing
+
+        }
+
+        m_prevclr_h.set(ptOffset, color);
+    }
+
+}
+
+UT_String& 
+SOP_Phenomenon::getOutliner()
+{
+    return m_outliner;
+}
+
+
+int 
+SOP_Phenomenon::showOutlinerCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate)
+{
+    SOP_Phenomenon *sop = (SOP_Phenomenon *)data;
+    if(!sop)
+        return 0;
+    UT_String cmdstr("hou.ui.displayMessage(");
+    cmdstr += sop->getOutliner().makeSmartQuotedString('\"', true);
+    cmdstr += ")";
+    sop->executePythonScript(cmdstr, time);
+    return 0;
 }

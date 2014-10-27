@@ -39,6 +39,7 @@ class GU_RayIntersect;
 class UT_AutoInterrupt;
 
 using pgp::Profile;
+using pgp::ProfileHDK;
 
 /// Set of flags to control what parts needs a reset 
 struct ResetFlags
@@ -103,20 +104,71 @@ enum Axes
     Z
 };
 
+/// Input types
+enum Inputs
+{
+    EMITTER = 0,
+    COLLIDER,
+    FIELD
+};
+
 /// Particle properties
 struct ParticleProperties
 {
-    uint id;
-    fpreal32 age;
-    fpreal32 life;
+    uint       id;
+    fpreal32   age;
+    fpreal32   life;
     UT_Vector3 pos;
     UT_Vector3 vel;
     UT_Vector3 force;
-    char state;
+    fpreal32   mass;
+    fpreal32   drag;
+    char       state;
     UT_Vector3 colN;
 
     ParticleProperties():
         force(0, 0, 0), state(0), colN(0, 0, 0)
+    {}
+};
+
+/// Emitter
+/// Emitter properties
+/// - enable: wjhetehr or not the emitter is enable
+/// - sopnode: SOP node with the geo for sourcing
+/// - gdp: emitter detail geo
+/// - refmap: attributes references map
+/// - accurateEmission: whethe ror not emitter needs to be sampled at subframes
+/// - sourceptnum: point index for next point source
+/// - hasV: gdp has velocity attribute
+/// - hasN: gdp has normal attribute
+/// - emitattrF_h: handle for float emit attribute
+/// - emitattrI_h: handle for int emit attribute
+/// - groups: groups created by this emitter
+/// - srcgroups: correspondance with source point groups
+struct Emitter
+{
+    bool enable;
+    SOP_Node *sopnode;
+    const GU_Detail *gdp;
+    GA_AttributeRefMap  refmap;
+    //GA_AttributeFilter  filter;
+    bool accurateEmission;
+    GA_Index  sourceptnum; // Source point to birth from
+    bool hasV;
+    bool hasN;
+    GA_ROHandleF emitattrF_h;
+    GA_ROHandleI emitattrI_h;
+    UT_Array<GA_ElementGroup*> groups;
+    UT_Array<const GA_ElementGroup*> srcgroups;
+
+    Emitter():
+        gdp(0), accurateEmission(false), sourceptnum(0),
+        hasV(false), hasN(false), sopnode(0), enable(false)
+    {}
+
+    Emitter(const GU_Detail *gdp):
+        gdp(gdp), refmap(*gdp), accurateEmission(false), sourceptnum(0),
+        hasV(false), hasN(false), sopnode(0), enable(false)
     {}
 };
 
@@ -129,6 +181,42 @@ class SOP_Phenomenon : public SOP_Node
         static PRM_Template     myTemplateList[];
         static OP_Node		*myConstructor(OP_Network*, const char *, OP_Operator *);
 
+        static bool approveUserFloatIntAttribsOnlyCB (const GA_Attribute * 	atr, void * data);	 
+        static bool approveUserFloatIntScalarVectorAttribsOnlyCB  (const GA_Attribute * 	atr, void * data);	 
+        /**
+            * @brief Callback function for color preview ramp 
+            *
+            * @param data Node callback owner
+            * @param index index of choosen option from a menu
+            * @param time evaluatio ntime for parameter
+            * @param tplate template for parameter caller
+            *
+            * @return 1 if UI needs to be updated
+         */
+        static int rampPresetsCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate);	 
+
+        /**
+            * @brief Callback function to show outliner in a window
+            *
+            * @param data Node callback owner
+            * @param index index of choosen option from a menu
+            * @param time evaluatio ntime for parameter
+            * @param tplate template for parameter caller
+            *
+            * @return 1 if UI needs to be updated
+         */
+        static int showOutlinerCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate);	 
+
+        /**
+            * @brief Get emitter internal data
+            *
+            * @param index index for emitter to lookup
+            *
+            * @return Emitter
+         */
+        const Emitter& getEmitter(const uint index) const {return m_emitters(index);} 
+        
+
     protected:
         virtual unsigned	disableParms();
         virtual const char      *inputLabel(unsigned idx) const;
@@ -139,12 +227,50 @@ class SOP_Phenomenon : public SOP_Node
         virtual OP_ERROR cookInputGroups(OP_Context &context, int alone = 0);
 
 
-        void		        birthParticle(double sampleTime);
-        /// DEPRECATED
-        int			moveParticle(GA_Offset ptoff, const UT_Vector3 &vel, double sampleTime);
+        /**
+            * @brief Emit next particle 
+            *
+            * Do all the job to emit a new particle and add it to the particle
+            * system setting all attributes according.
+            *
+            * @param emitterIndex index for emitter to be used
+            * @param sampleTime at what time we are emitting
+            * @param doRandom generate a random index for emission
+            *
+            * @return bool
+         */
+        bool birthParticle(const uint emitterIndex, const double sampleTime, const bool doRandom=false);
 
-        void		        initSystem();
-        void		        timeStep(double sampleTime);
+        /**
+            * @brief Initialise particle systems data structures. 
+            *
+            * Initialise simulation getting all needed data ready for solving
+            * - Reset GDP
+            * - Create attributes
+            * - Create groups
+            * - Add emitters
+            *
+            * @param context to current sample
+            *
+            * @return bool
+         */
+        bool initSystem(OP_Context &context);
+
+        /**
+            * @brief Solve current time step 
+            *
+            * This is the main function that do all the stuff needed in every
+            * time step of the simulation:
+            * - Reset data for time step
+            * - Emit
+            * - Process particles
+            * - Remove death particles
+            *
+            * @param sampleTime current simulation time
+            *
+            * @return bool
+         */
+        bool timeStep(double sampleTime);
 
 
         /**
@@ -182,26 +308,32 @@ class SOP_Phenomenon : public SOP_Node
          */
         virtual OP_ERROR	cookMyGuide2(OP_Context &context);
 
+        /**
+            * @brief Get simulation outliner string.
+            *
+            * This is needed mainly for callbacks funciton being able to
+            * retrieve and modify internal simulation outliner
+            *
+            * @return UT_String reference
+         */
+        UT_String& getOutliner();
+
     private:
-        static const char* m_version;
-        const  GU_Detail        *m_pOriginalSourceGdp; // Original source geometry
-        const  GU_Detail        *m_pSourceGdp;         // Source geometry that will be used
-        GU_Detail        m_pSourceCopyGdp;      // Copy of the source geo, i ncase we need to manipulate it
-        GA_Index         m_sourceNum; // Source point to birth from
-        GU_RayIntersect  *m_pCollider;
+        static const char *m_version;
         GEO_PrimParticle *m_pParticleSystem;
         CH_Manager       *chman; // Channel manager has time info for us
+        OP_CommandManager       *cmdman; // Command manager has time info for us
         //double                  timeStep;               // Frame time step. 1 / $FPS
         double           m_tinc;         // Simulation time increment. secsPerSample / substeps
         double           m_now;             // Current cook time
+        double           m_nowframe;             // Current cook frame
+        bool            m_reset;            // Whether or not to reset the system. Use to initialise many areas
         double           m_lastCookTime;    // Last cooked time
         uint             m_particleIndexIt;         // Index iterator to add particles id
         uint             m_seed;            // Sim seed, this change everytime a rand is generated
-        float            m_carryOnParticle; // Decimal part of particle generation. Used for time based birth.
         ResetFlags m_parmsdirty; /// Whether or not certain parameters force resets
 
-        // Attributes
-        GA_ROHandleV3           m_sourcev_h;		// Velocity attrib in source
+        /// Attributes
         GA_RWHandleV3           m_v_h;	                // My velocity
         GA_RWHandleF            m_life_h;		// My life
         GA_RWHandleF            m_age_h;        // My age 
@@ -215,7 +347,19 @@ class SOP_Phenomenon : public SOP_Node
         GA_RWHandleI            m_hascollided_h;		        // Has collided collision attr
         GA_RWHandleV3           m_colN_h;		        // Collision normal attr
         GA_RWHandleF            m_speed_h;		        // Speed attr
+        GA_RWHandleV3           m_N_h;		        //Normal attr
+        GA_RWHandleF            m_mass_h;		        // Mass attr
+        GA_RWHandleF            m_drag_h;		        // Drag attr
+        GA_RWHandleV3            m_prevclr_h;		        // Preview color attr
+        GA_RWHandleV3            m_srcclr_h;		        // Source color attr
+        GA_ROHandleF            m_prevattrf_h;          // Float custom preview attr
+        GA_ROHandleV3            m_prevattrv_h;          // Vector custom preview attr
 
+        /// Emitter and fields
+        UT_Array<Emitter>   m_emitters;
+
+        /// Dead particles group
+        GA_ElementGroup *m_pDeadParticles_grp; 
 
 
         static int		        *m_offsets;
@@ -267,19 +411,40 @@ class SOP_Phenomenon : public SOP_Node
             * Ground normal
          */
         UT_Vector3 m_groundN;
+
+        /**
+            * @var m_gravity
+            * Gravity acceleration
+         */
+        UT_Vector3 m_gravity;
+
+        /**
+            * @var m_particles_range
+            * Range to index all particles in the system
+         */
+        GA_Range m_particles_range;
         
+        /**
+            * @var m_particles_splitrange
+            * Splitable range to index all particles in the system
+         */
+        GA_SplittableRange *m_particles_splitrange;
 
         // Groups
         /// This is the group of geometry to be manipulated by this SOP and cooked
         /// by the method "cookInputGroups".
-        const GA_PointGroup	    *m_pSourceGrp;
-        static const char       *m_justBornGrpName;       // Just born point group
-        GA_PointGroup           *m_pJustBornGrp;           
+        static                     const char       *m_justborngrp_name;       // Just born point group
+        GA_PointGroup              *m_pjustborngrp;
+        UT_Array<GA_ElementGroup*> m_emittersgrps;
 
         //
-        // Parameters
+        // UI
         //
-        static const int        NUMPARM;                // Number of parameters
+
+        // Multi parms templates
+        // Emitters
+        static PRM_Template m_emitter_parms[];
+        //static const int        NUMPARM;                // Number of parameters
         // Names
         static PRM_Name         m_names[];
         static PRM_Name         m_simSwitcher_names;
@@ -294,6 +459,8 @@ class SOP_Phenomenon : public SOP_Node
         // Defaults
         static PRM_Default      m_defaults[];
         static PRM_Default      m_zeroVectorDefaults[];
+        static PRM_Default      m_zeroPairDefaults[];
+        static PRM_Default      m_zeroOnePairDefaults[];
         static PRM_Default      m_oneVectorDefaults[];
         static PRM_Default      m_simSwitcherDefaults[];
         static PRM_Default      m_attributesSwitcherDefaults[];
@@ -312,24 +479,39 @@ class SOP_Phenomenon : public SOP_Node
         static PRM_Range        m_lifevar_range; 
         static PRM_Range        m_maxparticles_range; 
         // Menus
-        static PRM_ChoiceList   m_birthType_menu;
-        static PRM_Item         m_birthType_menu_items[];
+        static PRM_ChoiceList   m_emittype_menu;
+        static PRM_Item         m_emittype_menu_items[];
         static PRM_ChoiceList   m_debug_menu;
         static PRM_Item         m_debug_menu_items[];
         static PRM_ChoiceList   m_collisionbehaviour_menu ;
         static PRM_Item         m_collisionbehaviour_menu_items[];
+        static PRM_ChoiceList   m_emitterattrib_menu;
+        static PRM_ChoiceList   m_emitterpointattribs_menu;
+        static PRM_ChoiceList   m_emitterpointgroups_menu;
+        static PRM_ChoiceList   m_prevclrattr_menu ;
+        static PRM_Item         m_prevclrattr_menu_items[];
+        static PRM_ChoiceList   m_prevclrcustomattr_menu ;
+        static PRM_ChoiceList   m_prevclrramppresets_menu ;
+        static PRM_Item         m_prevclrramppresets_menu_items[];
         // Help
         static const char       *m_start_help, *m_substeps_help; 
-        static const char       *m_randomEmit_help, *m_birthType_help, *m_birth_help, *m_justBornGrp_help, *m_life_help;
-        static const char       *m_lifevar_help, *m_inheritvel_help, *m_vel_help, *m_var_help;
+        static const char       *m_enableemitter_help, *m_emituseinput_help, *m_emitsoppath_help;
+         static const char      *m_emitrandom_help, *m_emittype_help, *m_emitattr_help, *m_birth_help, *m_life_help;
+        
+        static const char       *m_lifevar_help, *m_inheritvel_help, *m_vel_help, *m_var_help, *m_inheritattribs_help;
+        static const char       *m_inheritgroups_help;
         static const char       *m_gravity_help, *m_useground_help, *m_groundheight_help, *m_groundbehaviour_help;
         static const char       *m_usedomain_help, *m_domaincenter_help, *m_domainrotate_help, *m_domainsize_help, *m_domainbehaviour_help;
         static const char       *m_domainx_help, *m_domainnegx_help, *m_domainy_help, *m_domainnegy_help, *m_domainz_help, *m_domainnegz_help;
         static const char       *m_groundroughness_help, *m_groundbounciness_help, *m_groundfriction_help, *m_domainroughness_help, *m_domainbounciness_help, *m_domainfriction_help;
+        static const char       *m_justborngrp_help, *m_emittersgrp_help, *m_emittersgrpprefix_help; 
         static const char       *m_stateattrs_help, *m_collisionattrs_help, *m_speed_help;
-        static const char       *m_seed_help, *m_maxparticles_help, *m_goalvel_help, *m_debug_help;
+        static const char       *m_seed_help, *m_maxparticles_help, *m_goalvel_help, *m_createpartprim_help, *m_debug_help;
+        static const char       *m_nomulti_help;
         static const char       *m_ignoremass_help, *m_mass_help, *m_ignoredrag_help, *m_drag_help;
+        static const char       *m_outputoutliner_help, *m_showoutliner_help, *m_outputprofile_help;
         static const char       *m_enableguides_help, *m_groundsize_help, *m_grounddiv_help, *m_domaindiv_help;
+        static const char       *m_enableprevclr_help, *m_prevclrattr_help, *m_prevclrcustomattr_help, *m_prevclrattrremap_help, *m_prevclrramp_help;
                       
         static         const char       *resetSystemParmsNames[];
         static         const uint       resetSystemParmsN;
@@ -338,26 +520,48 @@ class SOP_Phenomenon : public SOP_Node
         UT_StringArray resetSystemParms, resetVisualizationParms;
 
         // Disable
+        static PRM_Conditional  m_enableemit_disable, m_emitsoppath_disable, m_emittypepoints_disable;
         static PRM_Conditional  m_groundsize_disable, m_grounddiv_disable, m_domaindiv_disable;
+        static PRM_Conditional  m_enableprevclr_disable, m_prevclrcustomattr_disable, m_prevclrramp_disable;
+        static PRM_Conditional  m_prevclrremap_disable;
         static PRM_Conditional  m_useground_disable, m_usedomain_disable, m_usegroundbounce_disable, m_usedomainbounce_disable;
-        static PRM_Conditional m_mass_disable, m_drag_disable;
+        static PRM_Conditional  m_emittersgrpprefix_disable;
+        static PRM_Conditional  m_mass_disable, m_drag_disable;
+
+        // Spare data
+        static PRM_SpareData    previewColorRampSpare;
 
         // Values
-        UT_String               m_sourceGrpName_prm;
-        bool                    m_justBornGrp_prm, m_randomEmit_prm;
-        int                     m_start_prm, m_substeps_prm, m_seed_prm, m_birthType_prm, m_birth_prm;
+        int                     m_start_prm, m_substeps_prm, m_seed_prm;
+        int                     m_nemitters_prm;
+        UT_Array<int>           m_enableemitter_prm, m_emituseinput_prm, m_emittype_prm, m_emitrandom_prm;
+        UT_Array<int>           m_birth_prm;
+        UT_Array<fpreal32>      m_life_prm, m_lifevar_prm, m_inheritvel_prm;
+        UT_Array<UT_Vector3>    m_vel_prm, m_var_prm;
+        UT_StringArray          m_emitsoppath_prm, m_emitattr_prm, m_inheritattribs_prm, m_inheritgroups_prm;
         int                     m_debug_prm, m_maxparticles_prm, m_enableguides_prm, m_groundsize_prm;
         int                     m_grounddiv_prm, m_domaindiv_prm, m_useground_prm, m_groundbehaviour_prm;
         int                     m_usedomain_prm, m_domainbehaviour_prm, m_domainx_prm, m_domainnegx_prm;
         int                     m_domainy_prm, m_domainnegy_prm, m_domainz_prm, m_domainnegz_prm;
-        float                   m_life_prm, m_lifevar_prm, m_inheritvel_prm, m_vel_prm[3], m_var_prm[3], m_gravity_prm[3];
+        float                   m_gravity_prm[3];
         float                   m_groundheight_prm, m_domaincenter_prm[3], m_domainrotate_prm[3], m_domainsize_prm[3];
         float                   m_groundroughness_prm, m_groundbounciness_prm, m_groundfriction_prm, m_domainroughness_prm, m_domainbounciness_prm, m_domainfriction_prm;
-        float                   m_goalvel_prm;
-        int                     m_stateattrs_prm, m_collisionattrs_prm, m_speed_prm;
+        bool                    m_justborngrp_prm, m_emittersgrp_prm;
+        UT_String               m_emittersgrpprefix_prm;
+        float                   m_goalvel_prm, m_mass_prm, m_drag_prm;
+        int                     m_ignoremass_prm, m_ignoredrag_prm, m_nomulti_prm;
+        int                     m_stateattrs_prm, m_collisionattrs_prm, m_speed_prm, m_createpartprim_prm;
+        int                     m_outputoutliner_prm, m_showoutliner_prm, m_outputprofile_prm;
+        int                     m_enableprevclr_prm, m_prevclrattr_prm, m_prevclrattrremapmin_prm, m_prevclrattrremapmax_prm;
+        int                     m_prevclrramppresets_prm; 
+        UT_String               m_prevclrcustomattr_prm;
+        UT_Ramp                 m_prevclrramp_prm;
 
         // For profiling
-        Profile                 *m_timer; //Simple timer for profiling
+        ProfileHDK              m_timer; //Simple timer for profiling
+
+        // Outliner
+        UT_String                m_outliner;
 
 
 
@@ -366,7 +570,7 @@ class SOP_Phenomenon : public SOP_Node
 
         // This variable is used together with the call to the "checkInputChanged"
         // routine to notify the handles (if any) if the input has changed.
-        GU_DetailGroupPair	 myDetailGroupPair;
+        //GU_DetailGroupPair	 myDetailGroupPair;
 
         /**
             * @brief Get node parameters values
@@ -489,8 +693,16 @@ class SOP_Phenomenon : public SOP_Node
             *
             * @return void
          */
-        void solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 colN, const fpreal32 bounciness,
+        void solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 &colN, const fpreal32 bounciness,
                 const fpreal32 friction, const float goalvel=0, const float roughness=0);
+
+
+        /**
+            * @brief Reset all attributes handlers 
+            *
+            * @return void
+         */
+        void resetAttribsHandlers ();
 
         /**
             * @brief Initialise anything needed to calculate time step 
@@ -503,6 +715,125 @@ class SOP_Phenomenon : public SOP_Node
             * @return void
          */
         void initTimeStep ();
+
+        /**
+            * @brief Add emitters to the simulation 
+            *
+            * Go trough all possible emitters and intiate data structures.
+            * Also create all needed inherited attributes.
+            *
+            * @param context to current sample
+            *
+            * @return bool
+         */
+        bool addEmitters (OP_Context &context);
+
+        /**
+            * @brief Update all emitters data for current sample time 
+            *
+            * This is similar to addEmitters() but it only updates data sampling
+            * emitters geo for current sample time.
+            *
+            * @param sample sample substep number
+            * @param context current time context
+            *
+            * @return bool
+         */
+        bool updateEmitters (const uint sample, const OP_Context &context);
+
+        /**
+            * @brief Update emitter data 
+            *
+            * Analise emitter geometry and update data structures.
+            * This is needed to actually use the emitter in the simulation.
+            *
+            * @param index index of emitter to update
+            * @param emitterGdp detail for the emitter geo. Usually from
+            * inputGeo()
+            *
+            * @return bool
+         */
+        bool updateEmitter (const uint index, const GU_Detail *emitterGdp=0);
+
+        /**
+            * @brief Check whether or not the given attribute exists in a detail 
+            *
+            * Given a pointer to an attribute, GA_Attribue, check if it exists
+            * in another detail.
+            * Usually the pointer is coming from a different GDP gdp and we just
+            * want to know if it exists with the same properties in another gdp.
+            *
+            * @param attr pointer to the attribute
+            * @param targetGdp gdp to scan
+            *
+            * @return bool
+         */
+        bool attrExistsInGdp (const GA_Attribute *attr, const GU_Detail *targetGdp);
+
+        /**
+            * @brief Replicate attribute from into another GDP 
+            *
+            * From an attribute pointer, creates an attribute with same
+            * properties into another GDP
+            *
+            * @param attr attribute to replicate
+            * @param targetGdp gdp to create attribute onto
+            *
+            * @return GA_Attribute pointer, 0 if error.
+         */
+        GA_Attribute  *replicateAttrIntoGdp (const GA_Attribute *attr, GU_Detail *targetGdp);
+
+        /**
+            * @brief Do all particle emission 
+            *
+            * Traverse all emitters to make all the particle emission
+            *
+            * @param sampleTime
+            *
+            * @return bool
+         */
+        bool emit (const double sampleTime);
+
+        /**
+            * @brief Whether or not multithread should be used
+            *
+            * @return bool
+         */
+        bool shouldMultiThread();
+
+
+        /**
+            * @brief Process particle 
+            *
+            * Process particle for current time sample
+            *
+            * @param ptOffset particle offset
+            *
+            * @return bool
+         */
+        bool processParticle(const GA_Offset ptOffset);
+
+        THREADED_METHOD(               // Construct three parameter threaded method
+                SOP_Phenomenon,                         // Name of class
+                shouldMultiThread(),                  // Evaluated to see if we should multithread.
+                processParticles                   // Name of function
+                );
+        void processParticlesSingleThread();
+        void processParticlesPartial(const UT_JobInfo &info);
+        
+
+        /**
+            * @brief Set a preview color for the particle 
+            *
+            * Using settings for preview color, set it according for current
+            * particle.
+            *
+            * @param ptOffset offset for current particle
+            * @param properties particle properties struct
+            *
+            * @return void
+         */
+        void setParticlePrevClr (const GA_Offset ptOffset, const ParticleProperties &properties);
 };
 
 #endif
