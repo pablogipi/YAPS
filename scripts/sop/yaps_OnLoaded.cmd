@@ -1,0 +1,15 @@
+#ombind -t sop "Domain Transformer" yaps:xOrd xform:trs_order
+#ombind -t sop "Domain Transformer" yaps:rOrd xform:xyz_order
+ombind -t sop "Domain Transformer" yaps:domaincenterx xform:tx
+ombind -t sop "Domain Transformer" yaps:domaincentery  xform:ty
+ombind -t sop "Domain Transformer" yaps:domaincenterz xform:tz
+ombind -t sop "Domain Transformer" yaps:domainrotatex xform:rx
+ombind -t sop "Domain Transformer" yaps:domainrotatey xform:ry
+ombind -t sop "Domain Transformer" yaps:domainrotatez xform:rz
+ombind -t sop "Domain Transformer" yaps:domainsizex xform:sx
+ombind -t sop "Domain Transformer" yaps:domainsizey xform:sy
+ombind -t sop "Domain Transformer" yaps:domainsizez xform:sz
+#ombind -t sop "Domain Transformer" yaps:px xform:px
+#ombind -t sop "Domain Transformer" yaps:py xform:py
+#ombind -t sop "Domain Transformer" yaps:pz xform:pz
+#ombind -t sop "Domain Transformer" yaps:scale xform:uniform_scale

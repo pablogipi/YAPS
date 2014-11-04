@@ -320,6 +320,7 @@ class SOP_Phenomenon : public SOP_Node
 
     private:
         static const char *m_version;
+        static const char  *m_labelversion;
         GEO_PrimParticle *m_pParticleSystem;
         CH_Manager       *chman; // Channel manager has time info for us
         OP_CommandManager       *cmdman; // Command manager has time info for us

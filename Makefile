@@ -6,11 +6,11 @@ OS_NAME := $(shell uname -s)
 
 #SOURCES = SOP_MeshDeformer.cpp pgpPartition.cpp
 ifeq ($(OS_NAME),Darwin)
-	DSONAME = SOP_Phenomenon.dylib   
+	DSONAME = SOP_YAPS.dylib   
 else
-	DSONAME = SOP_Phenomenon.so   
+	DSONAME = SOP_YAPS.so   
 endif
-SOURCES = SOP_Phenomenon.cpp
+SOURCES = SOP_YAPS.cpp
 
 # Use the highest optimization level.
 #OPTIMIZER = -O3
@@ -50,3 +50,21 @@ include $(HFS)/toolkit/makefiles/Makefile.gnu
 # Add debug build
 debug: CXXFLAGS +=  -g -ggdb -DDEBUG -DUT_DEBUG
 debug: 		default
+
+# Packaging for DNeg
+ifdef SHOW
+DNPKG = dnpkg.panic
+# package version for this release
+VERSION = 0.1
+PACKAGE = SOP_YAP
+cycle: install
+	$(DNPKG) cycle -f $(PACKAGE) $(VERSION) $(USER)
+	@echo ---------------------------
+	@echo $(PACKAGE) $(VERSION) installed locally!
+
+debugcycle: debuginstall
+	$(DNPKG) cycle -f $(PACKAGE) $(VERSION) $(USER)
+	@echo ---------------------------
+	@echo $(PACKAGE) $(VERSION) installed locally!
+endif
+

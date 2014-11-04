@@ -1,0 +1,549 @@
+#type: node
+#context: sop
+#internal: yaps
+#icon: DOP/popsolver
+
+#tags: particles, solver
+
+= pgp |> YAPS (Yet Another Particle System) =
+
+"""YAPS is a particle solver that tries to bring particles to SOP without loosing flexibility"""
+
+== Features ==
+
+YAPS is a SOP tool to simulate particle systems, it's main features are\:
+- Particle simulation in SOP context, no need of *master license*.
+- Easy to use for simple setups, the most common cases.
+- Next generation of the old beloved Particle SOP.
+- Add any number of emitters, colliders or fields easily. (So far only emitters implemented)
+- Inherit point attributes and groups from emitters.
+- Multithread
+- CVEX support to extend particle system behaviour.
+
+What YAPS is not\:
+- Completely supersede DOP POPs.
+- Create a procedural network for complex particle systems logic.
+- A fluid solver.
+
+Some important design aspects\:
+- Emission is always done from points only.
+- Default collisions use volumes. Polygons and metaballs will be implemented.
+- Fields should be volumes. The will be support for metaballs.
+- Lots of solver properties can be modified using point attributes
+
+== Usage ==
+
+:task:Add Emitter:
+    * YAPS only emit from *points*.
+    * Connect you emitter geo to the first input.
+    * Check that the first emitter in the [Emitters tab|#emitterstab] has the option _Use First Input_ checked.
+    * You should get new particles emitted form the source geo at this point if you play the simulation.
+
+:task:Emit from surface:
+    * Use [Node:sop/scatter] to scatter points onto your surface.
+    * Follow steps from previous case
+
+:task:Inherit Attributes and groups:
+    * Buy default YAPS will inherit all point attributes and groups from emitter geo.
+    * Check  _Inherit Attributes_ and _Inherit Groups_ options in your emitter.
+    * Attributes that can affect your sim: [Attributes used by the solver|#attributes]
+
+:task:Particles Preview:
+    * In [Visualization tab|#visualizationtab] enable _Preview Color_ .
+    * This will allow to use remap an attribute in a color ramp to preview it.
+    * Several presets for the ramp are available.
+
+
+== Solver ==
+
+At the moment the solver is a simple _Euler_ integrator.
+The idea behind YAPS is to have a simple and fast integrator, lightweight with a very low memory footprint
+compared to DOPs and simple to use.
+
+It is not and attempt to supersede DOPs, it is a tool to make simple particle simulations, that don't require 
+a complex logic, faster and easier to setup.
+
+To control the particles behaviour there are three main options:
+
+- Source point attributes
+
+- Volume and metaball fields
+
+- CVEX
+
+=== Attributes === (attributes)
+
+The solver  can be affected by several attributes, the idea is that particles can inherit properties from emitter point attributes.
+
+Also some simulation states are stored in attributes and can be used not only to save information about the particle state,
+but also to modify the behavior, using [CVEX|#cvex] for instance.
+
+==== Particle state ====
+
+Particle state is stored in a _bitmask_ in the attribute *pstate*, so far it represents the next states\:
+
+Moving (1):
+    Particle is in motion and affected by advetion.
+
+Birth (2):
+    Particle has just been created.
+
+Death (4):
+    Particle has been put in the death list, will be removed at the end of the current sim step.
+
+Stuck (8):
+    The particle is stuck and won't be advected.
+
+Collided (16):
+    Particle has just collided in this sim step.
+
+Splitted (32):
+    Particle has just splitted i nthis sim step (Not yet implmented).
+
+As a bitmaks is it possible to workout the particle state doing booleans operations in VEX:
+
+{{{
+To know if the particle is moving:
+int ismoving = (i@pstate & 1) == 1
+
+Similar thing for death:
+int ismoving = (i@pstate & 4) == 4
+}}}
+
+YAPS provides and easy way to get particle state, exploding the _pstate_ bitmaks into attributes like:
+stuck, death, collided, etc ...
+
+Just set *State Attributes* in the [Attributes|#attributestab] tab.
+
+==== Inherited attributes ====
+
+This is a list of attributes that particles can inherit from source points\:
+
+Velocity (v):
+    Velocity can be inherited from the _v_ attribute or the normal _N_ .
+
+Mass (mass):
+    Mass affect how acceleration is calculated.
+
+Drag (drag):
+    Base drag for the particle.
+
+
+=== Fields ===
+
+Fields are mostly volumes used to affects the simulation.
+
+The most obvious are colliders, levelsets used to define surfaces.
+
+But volumes can be used to a lot more things like advection, adding forces, drag, etc
+
+It is also possible to use [Node:sop/metaball] to define fields.
+
+WARNING:
+    Fleids are not yet Implemented
+
+=== Collisions === (collisions)
+
+There are two types of collisions: with world ground or domain or with collision fields (volumes).
+
+World ground or domain are the cheapest collisions and are setup in the [Simulation|#simulation] tab.
+
+Collision fields -> TODO .
+
+Collision information is stored in the next attributes:
+
+collided:
+    Set to 1 when any collision is detected for the particle at the current simulation sample.
+
+hascollided:
+    Is 1 if the particle has collided at some time in the simulation.
+
+colN:
+    collision normal. Normal of the surface for current collision. Only set if collision has happened at current sample.
+    
+
+All collisions supports several kinds of behaviours:
+
+No collisions:
+    No collision detection is done, actually nothing happens.
+
+Pass Through:
+    Collision detection is performed, so collision state attributes are updated.
+
+    But particle velocity and position are *not modified*.
+
+Kill On Collision:
+    Collision detection is done but particle will be removed at the end of the simulation step.
+
+Bounce:
+    This is the default behaviour. Collision is detected, attributes are updated and particle velocity and 
+    position are modified to simulate it bouncing off the collision surface.
+
+Stick:
+    Similar to Bounce but particle position is modified to stick it to the collision surface. 
+    _stick_ attribute is modified.
+
+Split:
+    Not implemented.
+
+Collision velocity is splitted into normal and tangential velocities components. The normal component is 
+usually named as _Bounciness_ and tangential speed as _Friction_ .
+
+Most collisions also support _Roughness_, which simulates small irregularities on the collision surface.
+It makes collision much more reallistics and is relatively cheap.
+
+Basically it add some random rotation to the tangential component of the final collision velocity.
+
+=== CVEX === (cvex)
+
+CVEX means running VEX out of context.
+
+It allows to create [CVEX shaders|/vex/contexts/cvex] that modifies particle attributes at run time.
+
+Is it possible to run CVEX before and after particle advection.
+
+WARNING:
+    CVEX support not yet  implemented.
+
+
+
+@Inputs
+
+Particle Source Geometry:
+    Points for main system emitter.
+
+Collision Volume:
+    Main volume collider.
+
+Field Volume:
+    Main field for simulation.
+
+
+@Outputs
+
+Default:
+    An amazing particle system moving points around!!!
+
+@Parameters
+
+Start Frame:
+    Set simulation start frame. Sim will be rest at this frame
+
+== Emitters == (emitterstab)
+
+Emitters:
+    List of emitters for the particle system. Is it possible to use the first connection or any SOP.
+
+    Only points wold be used for emission. To emit from surfaces or volumed use a [Node:sop/scatter] .
+
+Enable emitter:
+    Enable particle emission from this emitter
+
+Use First Input:
+    Use first input as source for this emitter
+
+Emitter SOP:
+    Use this SOP geometry as source. This will be used in case _Use First Input is not set_ .
+
+Emission Type:
+    
+    From Points:
+        Emit from a subset of points. Use Birth Rate to control the amount of points to emit.
+
+    All Points:
+        Emit from all points in the source geo.
+
+Birth rate:
+    Number of particles to create per simulation step
+
+Random Emission:
+    Enable random point emission based on attribute.
+
+Emission Attribute:
+    Attribute used to control probability of emission. Float and integer attributes allowed. 
+
+    Probability will be measured between [0, 1]
+
+Life Expectancy:
+    How long the particle will live (in seconds)
+
+Life Variance:
+    Particles will live the number of seconds in Life expectancy, plus or minus this number of seconds. 
+    
+    Use 0 for no variance.
+
+Inherit Velocity:
+    Scale amount of velocity to inherit from source points
+
+Add Velocity:
+    Add to inherit velocity.
+
+Variance:
+    Add variance to inherit velocity. The node will add +/- from 0 to this number along each axis
+
+Inherit Attributes:
+    Attributes to inherit from emitter points.
+    
+    Some of the attributes may affect the solver: [Attributes used by the solver|#attributes].
+
+    If there are several emitters, attributes not present in a emitter would be initialised to 0.
+
+Inherit Groups:
+    Points groups to be inherited from emitter geo. New particles will be added to the source point group.
+
+
+
+== Colliders ==
+
+NOTE:
+    TODO
+
+== Fields ==
+
+NOTE:
+    TODO
+
+== Simulation == (simulation)
+
+Gravity:
+   Simulation world gravity acceleration
+
+Use Ground:
+   Enable generic ground collider
+
+Ground Height:
+   Ground height. Ground will be always oriented along the Y axis
+
+Collision Behaviour:
+    Ground collision behaviour. See [Collisions|#collisions] to know more details about collision attributes
+    and behaviours.
+
+Roughness:
+    Add some random rotation to tangential velocity.
+
+Bounciness:
+    Scales amount of normal collision velocity, how much the particle bounces off perpendicular to the ground surface.
+
+Friction:
+    How much the particles bounces along, tangent, to the ground surface.
+
+Use Domain:
+    Enable world domain
+
+    The Domain is a box that can be translated, rotated or saceld and can be used to define space limits of your sim.
+
+Center:
+    Domain centroid position. Domain translation.
+
+Rotate:
+    Domain rotation.
+
+Size:
+    Domain scale.
+
++X, -X, +Y, -Y, +Z, -Z:
+    Enable or disable domain axis
+
+Collision Behaviour:
+    See [Collisions|#collisions] .
+
+Roughness:
+    Add some random rotation to tangential velocity.
+
+Bounciness:
+    Scales amount of normal collision velocity, how much the particle bounces off perpendicular to the domain surface.
+
+Friction:
+    How much the particles bounces along, tangent, to the domain surface.
+
+
+    
+
+== Attributes ==
+
+Manipulate atttributes and groups.
+
+=== Attributes === (attributestab)
+
+Allow YAPS to create attributes with information from the simulation state.
+
+State Attributes:
+    Create boolean attributes that represents different particle states. Explodes pstate bitmask.
+
+    Look at the [Attributes section|#attributes] to know more about particle states and attributes.
+
+
+Collisions Attributes:
+    Expose attributes that stores collisions information.
+
+    Look at [Collisions section|#collisions] to know more about these attributes.
+
+Speed:
+    Put velocity vectors length into an atribute called _speed_ .
+
+=== Groups ===
+
+Handle point groups for the particle system.
+
+Just Born Group:
+    Create a group called justBorn for just created particles
+
+Emitter Groups:
+    Create groups for every emitter
+
+Emitters Groups Prefix:
+    Prefix fro emitters groups names
+
+=== CVEX ===
+
+NOTE:
+    TODO
+
+== Solver ==
+
+Substeps:
+    Simulation steps per frame. More than 1 will do oversampling.
+
+    This helps to get a more accurate motion when particles are moving fast. It also makes simulation slower.
+
+Seed:
+    Set seed for simulation. Change it to get variations using the same simulation parameters.
+
+    It affects many areas where random calculations are done, like emitting using attribute, inherit velocity
+    variance, collisions roughness, etc ...
+
+    TIP:
+        Change the seed in a [Node:out/wedge] to get different versions of the same simulation.
+
+Ignore Mass:
+    Don't use when resolving particles acceleration.
+
+Mass:
+    This is the default mass for particles. If _mass_ attribute exists then this will be an overall scale for
+    all particles mass.
+
+Ignore Drag:
+    The solver has an implicit drag, this will disable it.
+
+Drag:
+    Default drag. If _drag_ attribute is present in the particles, the this will be an overall scale.
+
+Goal Velocity:
+    Minimum velocity for particles. Any operation that can slowdown particles will affect thme umtil this speed is reached.
+
+    For instance, friction and bounciness can slow down particles after a collision, this slow down will be done while speed is bigger than the _Goal Velocity_ only.
+
+    This will also affect drag.
+
+    Is a method to ensure that no matter the particle is slow down due to different circumstances it will never
+    be completely stopped.
+
+Max # of Particles:
+    Maximum number of particles allowed in the system. When the limit is reached, emission will be stopped.
+
+Create Particle System Primitive:
+    For performance reasons particle by default are just orphan points, they don't belong to any primitive.
+
+    This will enable to put them into a particle primitive if you want to follow old conventions.
+
+Disable Multithreading:
+    Disable multithreading across all the solver. This is useful for debugging and profiling.
+
+    In fact when profiling is enable, see below, multithreading is disable automatically.
+
+Debug:
+    Verbosity, how much information out of the solver is output to the terminal.
+
+    No Debug Info:
+        No messages are shown.
+
+    Basic Simulation Info:
+        Only start simulation message is output.
+
+    Advanced Info:
+        Start message and basic operation like solving step, when adding or updating emitters, etc ..
+
+    Debug:
+        Pretty much any single step in the solver is shown.
+
+Output Simulation Outliner:
+    Shows an outliner with most of the simulation settings, useful to know what is going on in the sim.
+
+Show Simulation Outliner:
+    Outputs same information as previos option but in a floating window.
+
+Output Simulation Profile:
+    Test simulation performance, output information about different timings and memory usage.
+        
+
+== Visualization == (visualizationtab)
+Different setting for guide geometry or particles preview.
+
+Enable Guides:
+    Activate guide geometry. It can visualize simulation ground and domain.
+
+Ground Size:
+    Size in XZ for the ground preview geo.
+
+Ground Divisions:
+    Grid divisions for ground preview geo.
+
+Domain Divisions:
+    Box divisions for simulation domain.
+
+Preview Color:
+    Particles preview color. Use a color ramp to preview different particles properties.
+
+Preview Attribute:
+    
+    Speed:
+        Particle velocity amount.
+    
+    Age:
+        Particle age, how much time has been in the simulation.
+
+    Age Normalized:
+        Age divided by particle span. Relation between how much time the particle has been in simulated
+        and how much time it will exist in the system.
+
+    Velocity:
+        Normalized velocity vectors.
+
+    Acceleration:
+        Amount of acceleration.
+
+    Collisions:
+        Whether or not the particle has collided at the current simulation sample.
+
+    Custom:
+        Show a custom attribute. Float and integers attributes allowed.
+
+Custom Attribute:
+    Attribute for custom particle visualization. Float and integers attributes allowed.
+
+Remap Min/Max Attribute:
+    Fit preview attribute values into this range to index into the color ramp.
+
+Ramp Presets:
+    Several presets for the preview color ramp.
+
+Preview Color Ramp:
+    Color ramp used to index preview attribute into colors.
+
+
+
+
+@related
+[Node:sop/particle]
+[Node:sop/scatter]
+[Node:out/wedge]
+[Node:sop/metaball]
+[CVEX shaders|/vex/contexts/cvex]
+
+
+@info
+Pablo Gimenez <pgp@dneg.com>
+
+
+
+

@@ -1,0 +1,17 @@
+﻿<?xml version="1.0" ?>
+<dnpkg name="SOP_YAPS" version="0.1">
+   <author>Pablo Gimenez</author>
+   <build>
+       <variable name="PLATFORM">
+	   <value>Linux64</value>
+       </variable>
+       <variable name="HOUDINI_VERSION">
+	   <value>13.0</value>
+       </variable>
+       <file sourcepath="./help/nodes/sop/yaps.txt" packagepath="houdini/@{HOUDINI_VERSION_SHORT}/help/nodes/sop/yaps.txt" />
+       <file sourcepath="./help/examples/nodes/sop/yaps/YAPSExamples.otl" packagepath="houdini/@{HOUDINI_VERSION_SHORT}/help/examples/nodes/sop/yaps/YAPSExamples.otl" />
+       <file sourcepath="./help/examples/nodes/sop/yaps/YAPSExamples.txt" packagepath="houdini/@{HOUDINI_VERSION_SHORT}/help/examples/nodes/sop/yaps/YAPSExamples.txt" />
+       <file sourcepath="./scripts/sop/yaps_OnLoaded.cmd" packagepath="houdini/@{HOUDINI_VERSION_SHORT}/scripts/sop/yaps_OnLoaded.cmd" />
+       <dynamic sourcepath="./@{HOUDINI_VERSION}/dso/SOP_YAPS.so" packagepath="houdini/@{HOUDINI_VERSION_SHORT}/@{PLATFORM}/dso/SOP_YAPS.so"/>
+   </build>
+</dnpkg>

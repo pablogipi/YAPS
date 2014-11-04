@@ -20,7 +20,7 @@
 #include <GU/GU_RayIntersect.h>
 
 #include <GEO/GEO_PrimPart.h>
-#include <GEO/GEO_AttributeOwner.h>
+//#include <GEO/GEO_AttributeOwner.h>
 
 #include <GOP/GOP_Manager.h>
 
@@ -60,7 +60,8 @@ newSopOperator(OP_OperatorTable *table)
 }
 
 // Version
-const char  *SOP_Phenomenon::m_version = "0.0.8";
+const char  *SOP_Phenomenon::m_version      = "0.1";
+const char  *SOP_Phenomenon::m_labelversion = "Phenomenon 0.1";
 
 //
 // Parameters names
@@ -69,6 +70,7 @@ const char  *SOP_Phenomenon::m_version = "0.0.8";
 PRM_Name 
 SOP_Phenomenon::m_names[] = {
     PRM_Name("start",	    "Start Frame"),
+    PRM_Name("version",	    ""),
 };
 
 PRM_Name SOP_Phenomenon::m_simSwitcher_names = "sim_switcher";
@@ -182,7 +184,6 @@ SOP_Phenomenon::m_visualization_names[] = {
 //
 // Parameters default
 //
-// Top layer
 /// Default for vector at origin
 PRM_Default 
 SOP_Phenomenon::m_zeroVectorDefaults[3] = {
@@ -211,9 +212,11 @@ SOP_Phenomenon::m_zeroOnePairDefaults[2] = {
     PRM_Default(1, ""), 
 };
 
+// Top layer
 PRM_Default 
 SOP_Phenomenon::m_defaults[] = {
     PRM_Default(1, "$FSTART"), // Start frame
+    PRM_Default(1, SOP_Phenomenon::m_labelversion), // Start frame
 };
 
 // Tabs
@@ -668,7 +671,7 @@ const char  *SOP_Phenomenon::m_debug_help                 = "Output useful infor
 const char  *SOP_Phenomenon::m_nomulti_help               = "Disable multi threading. Useful for debugging";
 const char  *SOP_Phenomenon::m_outputoutliner_help               = "Output simulation outliner info to the terminal";
 const char  *SOP_Phenomenon::m_showoutliner_help               = "Show a window with simulation outliner info ";
-const char  *SOP_Phenomenon::m_outputprofile_help               = "Output simulation profile info to the terminal";
+const char  *SOP_Phenomenon::m_outputprofile_help               = "Output simulation profile info to the terminal. It will DISABLE multi threading";
 // Visualization tab
 const char  *SOP_Phenomenon::m_enableguides_help          = "Enable guides geometry, like particles bbox, ground, domain, etc ...";
 const char  *SOP_Phenomenon::m_groundsize_help            = "Ground collider preview size";
@@ -835,6 +838,11 @@ SOP_Phenomenon::myTemplateList[] = {
                 0, rampPresetsCallback, 0, 1, 0, &m_prevclrramp_disable), // Color ramp presets
         PRM_Template(PRM_MULTITYPE_RAMP_RGB, NULL, 1, &m_visualization_names[9], PRMtwoDefaults, 0, 
                 &previewColorRampSpare, m_prevclrramp_help, &m_prevclrramp_disable), // Color ramp
+
+    // Version label
+    PRM_Template(PRM_SEPARATOR), 
+    PRM_Template(PRM_LABEL,    1, &m_names[1],  &m_defaults[1],  0, 0, 0, 
+            0, 1, 0, 0), // Version label
 
     PRM_Template()
 };
@@ -1149,8 +1157,6 @@ SOP_Phenomenon::birthParticle(const uint emitterIndex, const double sampleTime, 
 bool 
 SOP_Phenomenon::emit (const double sampleTime)
 {
-    // FIXME: forces or initial vel is not applied to particles if Output
-    // Profile is not set
     if(m_debug_prm > 2)
         cout << "\t- Emit particles ..." << endl;
     if( m_outputprofile_prm )
@@ -1207,15 +1213,13 @@ SOP_Phenomenon::emit (const double sampleTime)
 bool
 SOP_Phenomenon::shouldMultiThread()
 {
-    // TODO: muktithreading should be disabled if profiling is enabled. Put it
-    // into output profile parm help.
-    return !m_nomulti_prm && m_particles_splitrange->canMultiThread();
+    return !m_nomulti_prm && !m_outputprofile_prm && m_particles_splitrange->canMultiThread();
 }
 
 void
 SOP_Phenomenon::processParticlesSingleThread()
 {
-    cout << "Using single thread" << endl;
+    //cout << "Using single thread" << endl;
     for (GA_Iterator it(m_particles_range); !it.atEnd(); ++it)
     {
         GA_Offset ptOffset = it.getOffset();
@@ -1381,7 +1385,6 @@ SOP_Phenomenon::timeStep(double sampleTime)
     m_particles_range = gdp->getPointRange();
     m_particles_splitrange = new GA_SplittableRange(m_particles_range);
 
-    if( m_outputprofile_prm )
     processParticles();
     if(error() >= UT_ERROR_ABORT)
         return false;
@@ -1606,8 +1609,6 @@ SOP_Phenomenon::initSystem(OP_Context &context)
 
 }
 
-// FIXME: si el emisior estareferenciando a un SOP, y el parametro esta vacio
-// peta
 OP_ERROR
 SOP_Phenomenon::cookMySop(OP_Context &context)
 {
