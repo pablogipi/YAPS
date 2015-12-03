@@ -1,18 +1,10 @@
-/** Particle system that advects particles using noise fields and/or fluids.
- * Emit particles from points. Some basic emission options supported.
- * The advection could be done in three modes: position, velosity and forces
- * Both, procedural noise, or a volume that contains three primitives that defines a velocity vector field could be used for the advection.
- * Extra vorticle forces/bvelocities could be created.
- * Only some attributes for particles will exists: life, id, v, accel, pscale, Cd, Alpha
- * This code is originally based on the Simple Particle system from Side Effects Software.
- */
-
-
 #ifndef __SOP_YAPS_h__
 #define __SOP_YAPS_h__
 
 #include <UT/UT_DSOVersion.h>
 #include <SOP/SOP_Node.h>
+
+#include "YAPS_Types.h"
 #include "profile.h"
 
 
@@ -24,19 +16,14 @@
 
 #define BUILDSTAMP ( __DATE__ " " __TIME__ )
 
-#define PI_180      0.017453293
-// TODO: Pass this macro to static function
-#define TO_RAD(deg) deg * PI_180      
-//inline static float TO_RAD(deg)
-//{
-    //return deg * PI_180;
-//}
 
 
 class GEO_ParticleVertex;
 class GEO_PrimParticle;
 class GU_RayIntersect;
 class UT_AutoInterrupt;
+
+class Field;
 
 using pgp::Profile;
 using pgp::ProfileHDK;
@@ -53,124 +40,6 @@ struct ResetFlags
         visualization(false){}
 };
 
-/// Flags for data that needs to be updated 
-struct ParticleUpdateFlags
-{
-};
-
-
-/// State
-/// - moving: particle is in motion, advection and forces are done
-/// - birth: particle has just born at this time
-/// - death: particle age has exceed particle life span.
-/// - stuck: particle is stuck, not affected by advection or forces
-/// - collided: particle has collided at this time
-/// - split: particle has splitted into new particles
-enum State
-{
-    MOVING   = 1,
-    BIRTH    = 2,
-    DEATH    = 4,
-    STUCK    = 8,
-    COLLIDED = 16,
-    SPLITTED = 32
-};
-
-/// Different collisions behaviours
-/// - No collision: no collision detection is done
-/// - Collision are detected but particle motion is not modified
-/// - Kill: particle is killed
-/// - Bounce: motion is modified to simulate a bounce
-/// - Stick: motion is modified to stick particle to collision point
-/// - Split: particle splits into other particles
-enum CollisionBehaviour
-{
-    NOCOLLISION = 0,
-    PASSTHROUGH,
-    KILL,
-    BOUNCE,
-    STICK,
-    SPLIT
-};
-
-/// Axes
-enum Axes
-{
-    _X,
-    X,
-    _Y,
-    Y,
-    _Z,
-    Z
-};
-
-/// Input types
-enum Inputs
-{
-    EMITTER = 0,
-    COLLIDER,
-    FIELD
-};
-
-/// Particle properties
-struct ParticleProperties
-{
-    uint       id;
-    fpreal32   age;
-    fpreal32   life;
-    UT_Vector3 pos;
-    UT_Vector3 vel;
-    UT_Vector3 force;
-    fpreal32   mass;
-    fpreal32   drag;
-    char       state;
-    UT_Vector3 colN;
-
-    ParticleProperties():
-        force(0, 0, 0), state(0), colN(0, 0, 0)
-    {}
-};
-
-/// Emitter
-/// Emitter properties
-/// - enable: wjhetehr or not the emitter is enable
-/// - sopnode: SOP node with the geo for sourcing
-/// - gdp: emitter detail geo
-/// - refmap: attributes references map
-/// - accurateEmission: whethe ror not emitter needs to be sampled at subframes
-/// - sourceptnum: point index for next point source
-/// - hasV: gdp has velocity attribute
-/// - hasN: gdp has normal attribute
-/// - emitattrF_h: handle for float emit attribute
-/// - emitattrI_h: handle for int emit attribute
-/// - groups: groups created by this emitter
-/// - srcgroups: correspondance with source point groups
-struct Emitter
-{
-    bool enable;
-    SOP_Node *sopnode;
-    const GU_Detail *gdp;
-    GA_AttributeRefMap  refmap;
-    //GA_AttributeFilter  filter;
-    bool accurateEmission;
-    GA_Index  sourceptnum; // Source point to birth from
-    bool hasV;
-    bool hasN;
-    GA_ROHandleF emitattrF_h;
-    GA_ROHandleI emitattrI_h;
-    UT_Array<GA_ElementGroup*> groups;
-    UT_Array<const GA_ElementGroup*> srcgroups;
-
-    Emitter():
-        gdp(0), accurateEmission(false), sourceptnum(0),
-        hasV(false), hasN(false), sopnode(0), enable(false)
-    {}
-
-    Emitter(const GU_Detail *gdp):
-        gdp(gdp), refmap(*gdp), accurateEmission(false), sourceptnum(0),
-        hasV(false), hasN(false), sopnode(0), enable(false)
-    {}
-};
 
 class SOP_YAPS : public SOP_Node
 {
@@ -214,9 +83,47 @@ class SOP_YAPS : public SOP_Node
             *
             * @return Emitter
          */
-        const Emitter& getEmitter(const uint index) const {return m_emitters(index);} 
+        const Emitter* getEmitter( const uint index ) const {return m_emitters(index);} 
         
+        /**
+            * @brief Get collider internal data
+            *
+            * @param index index for collider to lookup
+            *
+            * @return Field
+         */
+        const Field* getCollider( const uint index ) const {return m_colliders(index);} 
 
+        /**
+            * @brief Get field internal data
+            *
+            * @param index index for field to lookup
+            *
+            * @return Field
+         */
+        const Field* getField( const uint index ) const {return m_fields(index);} 
+
+        /**
+            * @brief Get number of emitters
+            *
+            * @return Number of emitters in node parameters
+         */
+        int getNEmitters( ) const {return m_emitters.entries();} 
+
+        /**
+            * @brief Get number of colliders
+            *
+            * @return Number of colliders in node parameters
+         */
+        int getNColliders( ) const {return m_colliders.entries();} 
+
+        /**
+            * @brief Get number of fields
+            *
+            * @return Number of fields in node parameters
+         */
+        int getNFields( ) const {return m_fields.entries();} 
+        
     protected:
         virtual unsigned	disableParms();
         virtual const char      *inputLabel(unsigned idx) const;
@@ -272,6 +179,19 @@ class SOP_YAPS : public SOP_Node
          */
         bool timeStep(double sampleTime);
 
+
+        /**
+            * @brief Release all resources used in the time step
+            *
+            * Release all resources used in the time step and not needed
+            * for next steps.
+            *
+            * @param sample current simulation frame sample (subsample)
+            * @param force force release time non dependent resources
+            *
+            * @return bool
+         */
+        bool timeStepGarbageCollector( const unsigned sample=0, const bool force=false );
 
         /**
             * @brief Main cook callback 
@@ -335,6 +255,7 @@ class SOP_YAPS : public SOP_Node
         ResetFlags m_parmsdirty; /// Whether or not certain parameters force resets
 
         /// Attributes
+        GA_RWHandleI            m_emitterindex_h;		        // My emitter index, internal attr
         GA_RWHandleV3           m_v_h;	                // My velocity
         GA_RWHandleF            m_life_h;		// My life
         GA_RWHandleF            m_age_h;        // My age 
@@ -351,13 +272,17 @@ class SOP_YAPS : public SOP_Node
         GA_RWHandleV3           m_N_h;		        //Normal attr
         GA_RWHandleF            m_mass_h;		        // Mass attr
         GA_RWHandleF            m_drag_h;		        // Drag attr
+        GA_RWHandleF            m_bounciness_h;		        // Bounciness attr
+        GA_RWHandleF            m_friction_h;		        // Friction attr
         GA_RWHandleV3            m_prevclr_h;		        // Preview color attr
         GA_RWHandleV3            m_srcclr_h;		        // Source color attr
         GA_ROHandleF            m_prevattrf_h;          // Float custom preview attr
         GA_ROHandleV3            m_prevattrv_h;          // Vector custom preview attr
 
         /// Emitter and fields
-        UT_Array<Emitter>   m_emitters;
+        UT_Array<Emitter*>   m_emitters;
+        UT_Array<Field*>     m_colliders;
+        UT_Array<Field*>     m_fields;
 
         /// Dead particles group
         GA_ElementGroup *m_pDeadParticles_grp; 
@@ -445,6 +370,8 @@ class SOP_YAPS : public SOP_Node
         // Multi parms templates
         // Emitters
         static PRM_Template m_emitter_parms[];
+        // Colliders
+        static PRM_Template m_collider_parms[];
         //static const int        NUMPARM;                // Number of parameters
         // Names
         static PRM_Name         m_names[];
@@ -474,7 +401,8 @@ class SOP_YAPS : public SOP_Node
         static PRM_Default      m_cvex_defaults[];
         static PRM_Default      m_visualization_defaults[];
         // Ranges
-        static PRM_Range        m_01R_range; 
+        static PRM_Range        m_110R_range; 
+        static PRM_Range        m_02R_range; 
         static PRM_Range        m_substeps_range; 
         static PRM_Range        m_life_range; 
         static PRM_Range        m_lifevar_range; 
@@ -482,6 +410,8 @@ class SOP_YAPS : public SOP_Node
         // Menus
         static PRM_ChoiceList   m_emittype_menu;
         static PRM_Item         m_emittype_menu_items[];
+        static PRM_ChoiceList   m_collisiontype_menu;
+        static PRM_Item         m_collisiontype_menu_items[];
         static PRM_ChoiceList   m_debug_menu;
         static PRM_Item         m_debug_menu_items[];
         static PRM_ChoiceList   m_collisionbehaviour_menu ;
@@ -494,10 +424,21 @@ class SOP_YAPS : public SOP_Node
         static PRM_ChoiceList   m_prevclrcustomattr_menu ;
         static PRM_ChoiceList   m_prevclrramppresets_menu ;
         static PRM_Item         m_prevclrramppresets_menu_items[];
+        static PRM_ChoiceList   m_fieldgrp_menu ;
+        static PRM_ChoiceList   m_fieldvelgrp_menu ;
         // Help
         static const char       *m_start_help, *m_substeps_help; 
         static const char       *m_enableemitter_help, *m_emituseinput_help, *m_emitsoppath_help;
-         static const char      *m_emitrandom_help, *m_emittype_help, *m_emitattr_help, *m_birth_help, *m_life_help;
+        static const char      *m_emitrandom_help, *m_emittype_help, *m_emitattr_help, *m_birth_help, *m_life_help;
+        static const char      *m_bounciness_help, *m_friction_help;
+        static const char       *m_accurateemit_help;
+
+        static const char       *m_enablecollider_help, *m_collideruseinput_help, *m_collidersoppath_help;
+        static const char       *m_collisiontype_help, *m_collisionbehaviour_help, *m_collisiongrp_help;
+        static const char       *m_collisionvelgrp_help;
+        static const char       *m_collisionthreshold_help, *m_collisionoffset_help;
+        static const char       *m_collisionroughness_help, *m_collisionbounciness_help, *m_collisionfriction_help;
+        static const char       *m_scalecolvel_help, *m_invertcollider_help, *m_accuratecollider_help;
         
         static const char       *m_lifevar_help, *m_inheritvel_help, *m_vel_help, *m_var_help, *m_inheritattribs_help;
         static const char       *m_inheritgroups_help;
@@ -522,6 +463,8 @@ class SOP_YAPS : public SOP_Node
 
         // Disable
         static PRM_Conditional  m_enableemit_disable, m_emitsoppath_disable, m_emitrandom_disable, m_emittypepoints_disable;
+        static PRM_Conditional  m_enablecollider_disable, m_collidersoppath_disable, m_invertcollider_disable;
+        static PRM_Conditional  m_collisionbounce_disable;
         static PRM_Conditional  m_groundsize_disable, m_grounddiv_disable, m_domaindiv_disable;
         static PRM_Conditional  m_enableprevclr_disable, m_prevclrcustomattr_disable, m_prevclrramp_disable;
         static PRM_Conditional  m_prevclrremap_disable;
@@ -536,10 +479,20 @@ class SOP_YAPS : public SOP_Node
         int                     m_start_prm, m_substeps_prm, m_seed_prm;
         int                     m_nemitters_prm;
         UT_Array<int>           m_enableemitter_prm, m_emituseinput_prm, m_emittype_prm, m_emitrandom_prm;
-        UT_Array<int>           m_birth_prm;
+        UT_Array<int>           m_birth_prm, m_accurateemit_prm;
         UT_Array<fpreal32>      m_life_prm, m_lifevar_prm, m_inheritvel_prm;
+        UT_Array<fpreal32>      m_bounciness_prm, m_friction_prm;
         UT_Array<UT_Vector3>    m_vel_prm, m_var_prm;
         UT_StringArray          m_emitsoppath_prm, m_emitattr_prm, m_inheritattribs_prm, m_inheritgroups_prm;
+        int                     m_ncolliders_prm;
+        UT_Array<int>           m_enablecollider_prm, m_collideruseinput_prm, m_collisiontype_prm;
+        UT_Array<int>           m_accuratecollider_prm, m_collisionbehaviour_prm, m_invertcollider_prm;
+        UT_StringArray          m_collidersoppath_prm;
+        UT_StringArray          m_collisiongrp_prm;
+        UT_StringArray          m_collisionvelgrp_prm;
+        UT_Array<fpreal32>      m_collisionthreshold_prm, m_collisionoffset_prm, m;
+        UT_Array<fpreal32>      m_collisionroughness_prm, m_collisionbounciness_prm, m_collisionfriction_prm;
+        UT_Array<fpreal32>      m_scalecolvel_prm;
         int                     m_debug_prm, m_maxparticles_prm, m_enableguides_prm, m_groundsize_prm;
         int                     m_grounddiv_prm, m_domaindiv_prm, m_useground_prm, m_groundbehaviour_prm;
         int                     m_usedomain_prm, m_domainbehaviour_prm, m_domainx_prm, m_domainnegx_prm;
@@ -620,10 +573,13 @@ class SOP_YAPS : public SOP_Node
             *
             * @param properties particle properties struct
             * @param ptOffset particle offset
+            * @param info object to manage multithreading. Needed to lock some
+            * parts
             *
             * @return void
          */
-        void updateParticleAttributes (const ParticleProperties &properties, const GA_Offset ptOffset);
+        void updateParticleAttributes (const ParticleProperties &properties, 
+                const GA_Offset ptOffset, const UT_JobInfo *info=0);
 
         /**
             * @brief Solve collisions with simulation ground 
@@ -657,45 +613,6 @@ class SOP_YAPS : public SOP_Node
          */
         bool solveDomainCollision (ParticleProperties &properties);
 
-        /**
-            * @brief Calculate reflect direction 
-            *
-            * Calculate reflect vector given an initial direction and a surface
-            * normal. Mostly used to calculate collisions vectors.
-            *
-            * @param incident incident vector
-            * @param normal normal vector
-            *
-            * @return Reflected vector normalized
-         */
-        UT_Vector3 reflectVector (const UT_Vector3 &incident, const UT_Vector3 &normal);
-
-        /**
-            * @brief Modifies incoming velocity to simulate a collision 
-            *
-            * Simulates collisions calculating a new velocity based on the
-            * incoming vel, collision normals and bounciness and friction
-            * values.
-            * This function modifies the incoming (original) velocity.
-            * Bounciness is a factor to see how much normal velocity is
-            * preserved after collision.
-            * In a similar way friction controls how much tangential velocity is
-            * preserved.
-            * If velocity magnitude is less than goalvel, bounciness and
-            * friction wont be used.
-            *
-            * @param vel is the incoming velocity
-            * @param colN is the collision normal
-            * @param bounciness is the collision material bounciness
-            * @param friction is the collision material friction
-            * @param goalvel velocity threshold to apply bounciness and friction
-            * @param roughness simulate collision surface roughness adding a
-            * random orientation variance to collisions.
-            *
-            * @return void
-         */
-        void solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 &colN, const fpreal32 bounciness,
-                const fpreal32 friction, const float goalvel=0, const float roughness=0);
 
 
         /**
@@ -736,11 +653,13 @@ class SOP_YAPS : public SOP_Node
             * emitters geo for current sample time.
             *
             * @param sample sample substep number
-            * @param context current time context
+            * @param start frame time context
+            * @param start_cur current sample start time context. Optional only used for
+            * accurate emitters
             *
             * @return bool
          */
-        bool updateEmitters (const uint sample, const OP_Context &context);
+        bool updateEmitters (const uint sample, const OP_Context &start, const OP_Context *start_cur=0);
 
         /**
             * @brief Update emitter data 
@@ -755,6 +674,29 @@ class SOP_YAPS : public SOP_Node
             * @return bool
          */
         bool updateEmitter (const uint index, const GU_Detail *emitterGdp=0);
+
+        /**
+            * @brief Update collider data, cooking colliders at certain
+            * contexts. 
+            *
+            * Analise emitter geometry and update data structures.
+            * This is needed to actually use the emitter in the simulation.
+            * This version of the function allows to update details at certain
+            * contexts/times.
+            * Geometry update will only be done if emitter is time dependent and
+            * if sample is greater than 0, emitter needs to be set as accurate.
+            *
+            * @param index index of emitter to update
+            * @param start frame time context
+            * @param start_cur current sample start time context. Optional only used for
+            * accurate emitters
+            * @param sample sample substep number.  Optional only used for
+            * accurate colliders
+            *
+            * @return bool
+         */
+        bool updateEmitter (const uint index, const OP_Context &start, const OP_Context *start_cur=0,
+                const uint sample=0);
 
         /**
             * @brief Check whether or not the given attribute exists in a detail 
@@ -796,6 +738,108 @@ class SOP_YAPS : public SOP_Node
         bool emit (const double sampleTime);
 
         /**
+            * @brief Add colliders to the simulation 
+            *
+            * Go trough all possible colliders and initiate data structures.
+            *
+            * @param context to current sample
+            *
+            * @return bool
+         */
+        bool addColliders (OP_Context &context);
+
+        /**
+            * @brief Update all colliders data for current sample time 
+            *
+            * @param start frame time context
+            * @param end frame end time context
+            * @param sample sample substep number.  Optional only used for
+            * accurate colliders
+            * @param start_cur current sample start time context. Optional only used for
+            * accurate colliders
+            * @param end_cur current sample end time context. Optional only used for
+            * accurate colliders
+            * @param prev_cur current sample previous time context. Optional only used for
+            * accurate colliders
+            *
+            * @return bool
+         */
+        bool updateColliders (const OP_Context &start, const OP_Context &end, 
+                const uint sample=0, const OP_Context *start_cur=0, 
+                const OP_Context *end_cur=0, const OP_Context *prev_cur=0);
+
+        /**
+            * @brief Update collider data 
+            *
+            * Analise collider geometry and update data structures.
+            * This is needed to actually use the collider in the simulation.
+            *
+            * @param index index of collider to update
+            * @param colliderGdp detail for the emitter geo. Usually from
+            * inputGeo()
+            *
+            * @return bool
+         */
+        bool updateCollider (const uint index, const GU_Detail *colliderGdp=0);
+
+        /**
+            * @brief Update collider data, cooking colliders at certain
+            * contexts. 
+            *
+            * Analise collider geometry and update data structures.
+            * This is needed to actually use the collider in the simulation.
+            * This version of the function allows to update details at certain
+            * contexts/times.
+            * At the moment only polygons colliders requires loading details at
+            * start and end of current sampling.
+            * Geometry update will only be done if field is time dependent and
+            * if sample is greater than 0, field needs to be set as accurate.
+            *
+            * @param index index of collider to update
+            * @param start frame time context
+            * @param end frame end time context
+            * @param sample sample substep number.  Optional only used for
+            * accurate colliders
+            * @param start_cur current sample start time context. Optional only used for
+            * accurate colliders
+            * @param end_cur current sample end time context. Optional only used for
+            * accurate colliders
+            * @param prev_cur current sample previous time context. Optional only used for
+            * accurate colliders
+            *
+            * @return bool
+         */
+        bool updateCollider ( const uint index, const OP_Context &start, const OP_Context &end,
+                const uint sample=0, const OP_Context *start_cur=0, 
+                const OP_Context *end_cur=0, const OP_Context *prev_cur=0 );
+
+
+        /**
+            * @brief Release emitters resources for sample
+            *
+            * Release all resources for emitters not needed for next samples
+            *
+            * @param sample current frame sample ( subsample )
+            * @param force force release time non dependent resources
+            *
+            * @return bool
+         */
+        bool releaseEmitters ( const unsigned sample=0, const bool force=false );
+
+
+        /**
+            * @brief Release colliders resources for sample
+            *
+            * Release all resources for colliders not needed for next samples
+            *
+            * @param sample current frame sample ( subsample )
+            * @param force force release time non dependent resources
+            *
+            * @return bool
+         */
+        bool releaseColliders ( const unsigned sample=0, const bool force=false );
+
+        /**
             * @brief Whether or not multithread should be used
             *
             * @return bool
@@ -809,10 +853,12 @@ class SOP_YAPS : public SOP_Node
             * Process particle for current time sample
             *
             * @param ptOffset particle offset
+            * @param info info object to manage multithreading
+            *
             *
             * @return bool
          */
-        bool processParticle(const GA_Offset ptOffset);
+        bool processParticle(const GA_Offset ptOffset, const UT_JobInfo *info=0);
 
         THREADED_METHOD(               // Construct three parameter threaded method
                 SOP_YAPS,                         // Name of class
@@ -835,6 +881,42 @@ class SOP_YAPS : public SOP_Node
             * @return void
          */
         void setParticlePrevClr (const GA_Offset ptOffset, const ParticleProperties &properties);
+
+        /**
+            * @brief update field parameters 
+            *
+            * Depending of the type of field, update interenal varaibles from UI
+            * parameters.
+            * Some non animatable parameters are only updated when the field is
+            * created using the iscreated flag.
+            *
+            * @param field Field to update
+            * @param i is the collider or field index in the list
+            * @param iscollider whether or not the field is in the colliders
+            * list
+            * @param iscreated whether or not the field is being just created
+            *
+            * @return bool
+         */
+        bool updateFieldParms (Field *field, int i, bool iscollider=false, bool iscreated=false);
+
+        /**
+            * @brief Callback for node input connections
+            *
+            * Function called every time a connection changes
+            *
+            * @param which which connection has changed
+            *
+            * @return void
+         */
+        /*
+        virtual void inputConnectChanged( int which_input )
+        {
+            std::cout << "Input " << which_input << " changed" << std::endl;
+        }
+        */
+
+
 };
 
 #endif

@@ -10,7 +10,7 @@ cd $HT/include
 
 echo "Building ctags from $HT/include"
 
-ctags -R --sort=foldcase --c++-kinds=+p --fields=+iaS --extra=+q --language-force=C++ -o $CURDIR/hdk.tags \
+ctags -R --sort=foldcase --c++-kinds=+p --fields=+iaS --extra=+q --language-force=C++ --tag-relative=yes -o $CURDIR/hdk.tags \
     AU \
     BM \
     BV \

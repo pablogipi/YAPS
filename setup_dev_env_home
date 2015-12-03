@@ -8,10 +8,8 @@
 CURDIR=`pwd`
 
 # source Houdini environment
-#cd /Library/Frameworks/Houdini.framework/Resources/
-#cd /Library/Frameworks/Houdini.framework/Versions/12.5.316.22/Resources/
-cd /Library/Frameworks/Houdini.framework/Versions/12.5.562/Resources/
-source houdini_setup_bash
+cd /Library/Frameworks/Houdini.framework/Resources 
+source houdini_setup
 cd $CURDIR
 
 # set DSO preference to local dev copy
@@ -28,6 +26,6 @@ export HOUDINI_PATH
 #echo -ne "\e]1;Houdini ${HOUDINI_MAJOR_RELEASE}.${HOUDINI_MINOR_RELEASE} Terminal\a"
 
 #echo "Development environment for ${HOUDINI_MAJOR_RELEASE}.${HOUDINI_MINOR_RELEASE} ready!"
-export PROMPT_COMMAND='echo -ne "\033]0;Phenomenon\007"'
+export PROMPT_COMMAND='echo -ne "\033]0;YAPS\007"'
 
 cd $CURDIR

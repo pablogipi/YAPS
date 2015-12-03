@@ -6,7 +6,7 @@
 
 set CURDIR = `pwd`
 
-set HOUDINI_VER = 'H13.0.401'
+set HOUDINI_VER = 'H13.0.665'
 
 # Check script parameters to choose houdini version to run
 if ($#argv < 1) then
@@ -28,7 +28,7 @@ else
 	    set HOUDINI_VER = 'H12.5.483'
 	    breaksw
 	case H13:
-	    set HOUDINI_VER = 'H13.0.401'
+	    set HOUDINI_VER = 'H13.0.665'
 	    breaksw
 	default:
 	    set HOUDINI_VER = $HOUDINI_VER

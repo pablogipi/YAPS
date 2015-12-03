@@ -10,13 +10,13 @@ ifeq ($(OS_NAME),Darwin)
 else
 	DSONAME = SOP_YAPS.so   
 endif
-SOURCES = SOP_YAPS.cpp
+SOURCES = SOP_YAPS.cpp YAPS_Field.cpp YAPS_Util.cpp
 
 # Use the highest optimization level.
 #OPTIMIZER = -O3
 
 # Preprocessor flsgs
-CXXFLAGS = -DIGNORE_HDK_DEPRECATIONS
+CXXFLAGS = -DIGNORE_HDK_DEPRECATIONS -std=c++0x
 #CXXFLAGS = -g -ggdb
 #CXXFLAGS = -DUT_DEBUG
 

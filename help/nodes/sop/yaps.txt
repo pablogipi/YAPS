@@ -148,7 +148,37 @@ There are two types of collisions: with world ground or domain or with collision
 
 World ground or domain are the cheapest collisions and are setup in the [Simulation|#simulation] tab.
 
-Collision fields -> TODO .
+Collision fields are in the [Colliders|#colliderstab] tab, these are geometry used as colliders for our 
+simulation. The next geometry is supported as colliders\:
+- Volume SDF
+- Volume FOG
+- Metaballs
+- Surfaces (Polygons, polysoups, NURBS and primitives)
+
+Collision type depends of the geometry used, volume based collisions are the cheaper ones, while polygons
+are the most expensive (but more accurate in many cases).
+
+For volumes, if primitives have the *name* attribute some reserved names will be used automatically as collision volumes. They are useful in _Autodetect_ mode to set the collision type.
+For SDF collisions volumes names _collision_ and _surface_ will be used by default.
+
+
+NOTE:
+    Is assumed that volumes named *collision* are default Houdini collision volumes for DOPs, which are
+    inverted. So internally YAPS will *invert* the field if a volume with this name is found.
+
+Fog volumes will use by default volumes named _density_ .
+
+SDFs and Polygons defines *surfaces*, but Fog volumes and Metaballs defines continuous *density fields*.
+A collision with  density field is basically a probability based on amount of density. 
+So in low density areas the probability to have a collision is low, and in areas 
+with density 1 there always be collisions.
+
+
+For SDFs the collision normal is the SDF gradient.
+For Fog volumes and Metaballs the collision normal is the density gradient.
+Finally with surfaces (polygons, polysoups, NURBS and primitives), if attribute N exists then it will be interpolated at the collision point. If not the face normal will be used. The face normal calculation is more or less reliable and can be used instead of a N attribute properly initialised using [Node:sop/facet] or similar, except for the case of *Polysoups* where a N attribute is needed to get proper normals.
+
+Is is possible to use both Houdini's volumes and VDBs.
 
 Collision information is stored in the next attributes:
 
@@ -291,12 +321,118 @@ Inherit Attributes:
 Inherit Groups:
     Points groups to be inherited from emitter geo. New particles will be added to the source point group.
 
+Accurate Emitter:
+    Sample emitter geometry at subsamples. More accurate emission, useful for fast moving emission points.
+
+    NOTE: 
+        YAPS is not performing any interpolation at all, it is just cooking the geometry, 
+        so you will need to use something like [Node:sop/timeblend] to actually interpolate data
+
+    WARNING:
+        This will force to cook geometry at subsamples, which means, if your geometry is heavy it can increase
+        simulation times.
 
 
-== Colliders ==
 
-NOTE:
-    TODO
+== Colliders == (colliderstab)
+
+WARNING:
+    Not yet implemented
+
+Colliders:
+    Number of collision geometries in the simulation
+
+Enable Collider:
+    Use this collision geo in the simulation.
+
+Use Second Input:
+    Use geometry from node's second input as collision geo.
+
+Collision SOP:
+    Path to SOP to use if second input geometry is not used.
+
+Collision Type:
+    Autodetect:
+        YAPS will atempt to choose the collision type just looking into the geometry used for the collision.
+        If volumes are found and they have names they will be used, so _collision_ and _surface_ will
+        set the collision to SDF and _density_ to Fog.
+        If the are no volumes then the existence of metaballs or polygons will be tested.
+        Most times Autodetect is enough.
+
+        Open [Outliner|#outlinerprm] to check what collision type is being used.
+
+        See [Collisions|#collisions] to get more details about how different types of geometry are used 
+        in collisions.
+
+    Volume SDF:
+        The collision geometry will be a SDF levelset volume.
+
+        Particle will be tested whether or not is inside the surface.
+
+        Default volume names are _collision_ and _surface_.
+
+        NOTE:
+            Volumes named _collision_ sill be automatically *inverted*.
+
+    Volume FOG:
+        Collision geo is a volume that define density.
+
+        The density field is the probability to have a collision.
+
+        Default volume name is _density_.
+
+    Metaballs:
+        Collision geometry is a metaballs field.
+
+        Metaballs weight will the probability to have a collision.
+
+    Polygons:
+        Usual particle-polygon collisions.
+
+        This is the most expensive collision, but if the collision geometry is moving
+        fast is the most accurate one.
+
+Collision Behaviour:
+    Collision behaviour. See [Collisions|#collisions] to know more details about collision attributes
+    and behaviours.
+
+Collision Group:
+    Select what volumes or primitives will be used for the collision. 
+
+    NOTE:
+        This overrides any setting from *Collision Type*. So if after settings the collision type 
+        YAPS can't find the correct volumes you can set them using this parameter.
+
+Velocity Volumes:
+    Specify what volumes to be used as collision velocity grid.
+    If no velocity volumes are found after setting the *Collision Type* use this parameter to force a set of
+    volumes.
+
+Collision Threshold:
+    Particles inside this range to the collision surface may collide before actually hitting the surface. 
+    Useful to simulated kind of roughness in the collision surface.
+
+Collision Offset:
+    Offset from the collision surface.
+
+Collision Velocity:
+    How much velocity to inherit from collision object.
+
+Invert Collider:
+    Invert collision field values for volume and metaballs collisions. For SDF volumes the sign will be inverted.
+    For density volumes and metaballs the complement of the density will be used.
+
+
+Accurate Collider:
+    Sample collision geometry at subsamples. More accurate collision, useful for fast moving collision objects.
+
+    NOTE: 
+        YAPS is not performing any interpolation at all, it is just cooking the geometry, 
+        so you will need to use something like [Node:sop/timeblend] to actually interpolate data
+
+    WARNING:
+        This will force to cook geometry at subsamples, which means, if your geometry is heavy it can increase
+        simulation times.
 
 == Fields ==
 
@@ -469,7 +605,8 @@ Debug:
 Output Simulation Outliner:
     Shows an outliner with most of the simulation settings, useful to know what is going on in the sim.
 
-Show Simulation Outliner:
+(outlinerprm)
+Show Simulation Outliner: 
     Outputs same information as previos option but in a floating window.
 
 Output Simulation Profile:
@@ -480,7 +617,7 @@ Output Simulation Profile:
 Different setting for guide geometry or particles preview.
 
 Enable Guides:
-    Activate guide geometry. It can visualize simulation ground and domain.
+    Activate guide geometry. It can visualize simulation ground and domain and fields bounding boxes.
 
 Ground Size:
     Size in XZ for the ground preview geo.
@@ -537,6 +674,7 @@ Preview Color Ramp:
 [Node:sop/particle]
 [Node:sop/scatter]
 [Node:out/wedge]
+[[Node:sop/timeblend]
 [Node:sop/metaball]
 [CVEX shaders|/vex/contexts/cvex]
 

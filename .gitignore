@@ -1,0 +1,9 @@
+*.swp
+*~
+*.o
+*.so
+*.jpg
+tags
+*.tags
+/backup
+

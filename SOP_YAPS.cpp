@@ -1,3 +1,27 @@
+/**
+    * @file	    SOP_YAPS.cpp
+    * @brief    Implement YAPS particle simulation tool
+    *
+    * @detail   YAPS is a tool to simulate particles.
+    * The initial idea is to make a simple solver to make most common particle
+    * simulations easier. Features: 
+    * - Euler solver
+    * - Collisions using volumes, metaballs or polygons
+    * - Fields using metaballs or volumes
+    * - CVEX to modify particle attributes at run time
+    * - Multithreading
+    * - Easier to use
+    *
+    * @author	    Pablo Gimenez <pablogipi@gmail.com>
+    *
+    * Created:	    July 04, 2014 - 11:04 AM
+    *
+    * Last Change: December 02, 2015 - 10:38 AM.
+                        m_intersect->init();
+    *
+ */
+
+// HDK
 #include <UT/UT_DSOVersion.h>
 
 #include <UT/UT_BoundingBox.h>
@@ -17,7 +41,6 @@
 #include <GU/GU_Detail.h>
 #include <GU/GU_PrimMesh.h>
 #include <GU/GU_PrimPoly.h>
-#include <GU/GU_RayIntersect.h>
 
 #include <GEO/GEO_PrimPart.h>
 //#include <GEO/GEO_AttributeOwner.h>
@@ -35,6 +58,8 @@
 #include <OP/OP_Caller.h>
 
 #include "SOP_YAPS.h"
+#include "YAPS_Field.h"
+#include "YAPS_Util.h"
 
 #include "profile.h"
 
@@ -54,14 +79,14 @@ newSopOperator(OP_OperatorTable *table)
                 0,	// Min required sources
                 3,	// Maximum sources
                 0));
-    const char *version =  "0.1";
+    const char *version =  "0.17";
     cout << endl << endl << "YAPS version: " << version << endl;
     cout << "Compiled on: " << BUILDSTAMP << endl;
 }
 
 // Version
-const char  *SOP_YAPS::m_version      = "0.1";
-const char  *SOP_YAPS::m_labelversion = "YAPS 0.1";
+const char  *SOP_YAPS::m_version      = "0.17";
+const char  *SOP_YAPS::m_labelversion = "YAPS 0.17";
 
 //
 // Parameters names
@@ -78,26 +103,45 @@ PRM_Name SOP_YAPS::m_simSwitcher_names = "sim_switcher";
 // Emitter tab
 PRM_Name 
 SOP_YAPS::m_emitters_names[] = {
-    PRM_Name("emitters",	    "Emitters"),
-    PRM_Name("enableemitter_#",	    "Enable Emitter"),
-    PRM_Name("emituseinput_#",	    "Use First Input"),
-    PRM_Name("emitsoppath_#",	    "Emitter SOP"),
-    PRM_Name("emittype_#",	    "Emission Type"),
-    PRM_Name("birth_#",	    "Birth Rate"),
-    PRM_Name("emitrandom_#",	    "Random Emission"),
-    PRM_Name("emitattr_#",	    "Emission Attribute"),
-    PRM_Name("life_#",        "Life Expectancy"),
-    PRM_Name("lifevar_#",     "Life Variance"),
-    PRM_Name("inheritvel_#",  "Inherit Velocity"),
-    PRM_Name("vel_#",         "Add Velocity"),
-    PRM_Name("var_#",         "Variance"),
-    PRM_Name("inheritattribs_#",         "Inherit Attributes"),
-    PRM_Name("inheritgroups_#",         "Inherit Groups"),
+    PRM_Name("emitters",         "Emitters"),
+    PRM_Name("enableemitter_#",  "Enable Emitter"),
+    PRM_Name("emituseinput_#",   "Use First Input"),
+    PRM_Name("emitsoppath_#",    "Emitter SOP"),
+    PRM_Name("emittype_#",       "Emission Type"),
+    PRM_Name("birth_#",          "Birth Rate"),
+    PRM_Name("emitrandom_#",     "Random Emission"),
+    PRM_Name("emitattr_#",       "Emission Attribute"),
+    PRM_Name("life_#",           "Life Expectancy"),
+    PRM_Name("lifevar_#",        "Life Variance"),
+    PRM_Name("inheritvel_#",     "Inherit Velocity"),
+    PRM_Name("vel_#",            "Add Velocity"),
+    PRM_Name("var_#",            "Variance"),
+    PRM_Name("bounciness_#",     "Bounciness"),
+    PRM_Name("friction_#",       "Friction"),
+    PRM_Name("inheritattribs_#", "Inherit Attributes"),
+    PRM_Name("inheritgroups_#",  "Inherit Groups"),
+    PRM_Name("accurateemit_#",   "Accurate Emiter"),
 };
 
 // Colliders tab
 PRM_Name 
 SOP_YAPS::m_colliders_names[] = {
+    PRM_Name("colliders",             "Colliders"),
+    PRM_Name("enablecollider_#",      "Enable Collider"),
+    PRM_Name("collideruseinput_#",    "Use Second Input"),
+    PRM_Name("collidersoppath_#",     "Collider SOP"),
+    PRM_Name("collisiontype_#",       "Collision Type"),
+    PRM_Name("collisionbehaviour_#",  "Collision Behaviour"),
+    PRM_Name("collisiongrp_#",        "Collision Group"),
+    PRM_Name("collisionvelgrp_#",     "Velocity Volumes"),
+    PRM_Name("collisionthreshold_#",  "Collision Threshold"),
+    PRM_Name("collisionoffset_#",     "Collision Offset"),
+    PRM_Name("collisionroughness_#",  "Roughness"),
+    PRM_Name("collisionbounciness_#", "Bounciness"),
+    PRM_Name("collisionfriction_#",   "Friction"),
+    PRM_Name("scalecolvel_#",         "Collision Velocity"),
+    PRM_Name("invertcollider_#",      "Invert"),
+    PRM_Name("accuratecollider_#",    "Accurate Collider"),
 };
 
 // Fields tab
@@ -224,7 +268,7 @@ SOP_YAPS::m_defaults[] = {
 PRM_Default 
 SOP_YAPS::m_simSwitcherDefaults[] = {
     PRM_Default(1, "EMITTERS"), 
-    PRM_Default(0, "COLLIDERS"), 
+    PRM_Default(1, "COLLIDERS"), 
     PRM_Default(0, "FIELDS"), 
     PRM_Default(22, "SIMULATION"), 
     PRM_Default(1, "ATTRIBUTES"), 
@@ -235,8 +279,8 @@ SOP_YAPS::m_simSwitcherDefaults[] = {
 // Emitter tab
 PRM_Default 
 SOP_YAPS::m_emitters_defaults[] = {
-    PRM_Default(0, "*"), // Inherit attributes
     PRM_Default(0, ""), // Emitter attribute
+    PRM_Default(0, "*"), // Inherit attributes
 };
 
 // Colliders tab
@@ -290,7 +334,9 @@ SOP_YAPS::m_visualization_defaults[] = {
 // Parameters ranges
 //
 PRM_Range
-SOP_YAPS::m_01R_range = PRM_Range(PRM_RANGE_RESTRICTED, 1, PRM_RANGE_UI, 10);
+SOP_YAPS::m_110R_range = PRM_Range(PRM_RANGE_RESTRICTED, 1, PRM_RANGE_UI, 10);
+PRM_Range
+SOP_YAPS::m_02R_range = PRM_Range(PRM_RANGE_RESTRICTED, 0, PRM_RANGE_UI, 2);
 PRM_Range
 SOP_YAPS::m_substeps_range = PRM_Range(PRM_RANGE_RESTRICTED, 1, PRM_RANGE_UI, 10);
 PRM_Range
@@ -314,6 +360,20 @@ PRM_ChoiceList
 SOP_YAPS::m_emittype_menu = PRM_ChoiceList((PRM_ChoiceListType)
         (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_emittype_menu_items);
 
+// collision type
+PRM_Item
+SOP_YAPS::m_collisiontype_menu_items[] = {
+    PRM_Item("0",   "Autodetect"),
+    PRM_Item("1",   "Volume SDF"),
+    PRM_Item("2",   "Volume FOG"),
+    PRM_Item("3",   "Metaballs"),
+    PRM_Item("4",   "Polygons"),
+    PRM_Item(0),
+};
+PRM_ChoiceList
+SOP_YAPS::m_collisiontype_menu = PRM_ChoiceList((PRM_ChoiceListType)
+        (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_collisiontype_menu_items);
+
 // debug
 PRM_Item
 SOP_YAPS::m_debug_menu_items[] = {
@@ -331,11 +391,11 @@ SOP_YAPS::m_debug_menu = PRM_ChoiceList((PRM_ChoiceListType)
 PRM_Item
 SOP_YAPS::m_collisionbehaviour_menu_items[] = {
     PRM_Item("0",   "No Collisions"),
-    PRM_Item("1",   "Pass Through (Not implemented)"),
-    PRM_Item("2",   "Kill On Colision (Not implemented)"),
-    PRM_Item("3",   "Bounce (Not implemented)"),
-    PRM_Item("4",   "Stick (Not Implemented)"),
-    PRM_Item("5",   "Split (Not Implemented)"),
+    PRM_Item("1",   "Pass Through "),
+    PRM_Item("2",   "Kill On Colision "),
+    PRM_Item("3",   "Bounce "),
+    PRM_Item("4",   "Stick "),
+    //PRM_Item("5",   "Split (Not Implemented)"),
     PRM_Item(0),
 };
 PRM_ChoiceList
@@ -442,25 +502,43 @@ beautyAttributeName(const UT_String name)
 
 }
 
-// Float or int scalar or vector attributes menu
+/// Set sentinel entry to mark end of menu
+static void
+closeMenu( PRM_Name *entries, const int i=0 )
+{
+
+    entries[i].setToken("");
+    entries[i].setLabel("");
+}
+
+/// Float or int scalar or vector attributes menu
 static void
 buildPointFloatIntScalarVectorAttribMenu(void *data, PRM_Name *entries, int size,
         const PRM_SpareData *, const PRM_Parm *) 
 {
     SOP_YAPS *sop = (SOP_YAPS *)data;
     if(!sop)
+    {
+        closeMenu( entries );
         return;
+    }
 
     OP_Context context (CHgetEvalTime());
-    const GU_Detail *gdp = sop->getCookedGeo(context);
+    const GU_Detail *gdp = sop->getCookedGeo( context );
     const GA_AttributeDict *dict = &(gdp->pointAttribs());
     if(!dict)
+    {
+        closeMenu( entries );
         return;
+    }
     const GA_Attribute *atr;
     UT_String name;
     int i = 0;
     if(dict->entries() > size)
+    {
+        closeMenu( entries );
         return;
+    }
 
     for (GA_AttributeDict::iterator it = dict->begin(GA_SCOPE_PUBLIC);
             !it.atEnd(); ++it)
@@ -474,8 +552,7 @@ buildPointFloatIntScalarVectorAttribMenu(void *data, PRM_Name *entries, int size
             i++;
         }
     }
-    entries[i].setToken("");
-    entries[i].setLabel("");
+    closeMenu( entries, i );
 }
 /// Emitters menu for point attributes
 static void
@@ -484,7 +561,10 @@ buildEmitterPointAttribMenu(void *data, PRM_Name *entries, int size,
 {
     SOP_YAPS *sop = (SOP_YAPS *)data;
     if(!sop)
+    {
+        closeMenu( entries );
         return;
+    }
 
     UT_StringArray tokens;
     UT_String parm_token(parm->getToken());
@@ -509,7 +589,10 @@ buildEmitterPointAttribMenu(void *data, PRM_Name *entries, int size,
             return;
     }
     if (!sourcegdp)
+    {
+        closeMenu( entries );
         return;
+    }
 
     bool(*approve)(const GA_Attribute *, void *);
     if(!strcmp(tokens(0).buffer(), "emitattr"))
@@ -522,7 +605,10 @@ buildEmitterPointAttribMenu(void *data, PRM_Name *entries, int size,
     UT_String name;
     int i = 0;
     if(dict->entries() > size)
+    {
+        closeMenu( entries );
         return;
+    }
     //entries = new PRM_Name[dict->entries() + 1];
     for (GA_AttributeDict::iterator it = dict->begin(GA_SCOPE_PUBLIC);
             !it.atEnd(); ++it)
@@ -537,8 +623,7 @@ buildEmitterPointAttribMenu(void *data, PRM_Name *entries, int size,
             i++;
         }
     }
-    entries[i].setToken("");
-    entries[i].setLabel("");
+    closeMenu( entries, i );
 }
 
 static void
@@ -547,7 +632,10 @@ buildEmitterPointGroupsMenu(void *data, PRM_Name *entries, int size,
 {
     SOP_YAPS *sop = (SOP_YAPS *)data;
     if(!sop)
+    {
+        closeMenu( entries );
         return;
+    }
 
     UT_StringArray tokens;
     UT_String parm_token(parm->getToken());
@@ -572,21 +660,153 @@ buildEmitterPointGroupsMenu(void *data, PRM_Name *entries, int size,
             return;
     }
     if (!sourcegdp)
+    {
+        closeMenu( entries );
         return;
+    }
     GA_PointGroup *ptgrp;
     int i = 0;
     UT_String name;
     GA_FOR_ALL_POINTGROUPS	(sourcegdp, ptgrp)
     {
-        if(ptgrp->isDetached())
+        if(ptgrp->isDetached() || ptgrp->getInternal() )
             continue;
         name = ptgrp->getName();
         entries[i].setToken(name.buffer());
         entries[i].setLabel(name.buffer());
         i++;
     }
-    entries[i].setToken("");
-    entries[i].setLabel("");
+    closeMenu( entries, i );
+}
+
+static void
+buildFieldPrimsGroupsMenu(void *data, PRM_Name *entries, int size,
+        const PRM_SpareData *spare, const PRM_Parm *parm) 
+{
+    SOP_YAPS *sop = (SOP_YAPS *)data;
+    if(!sop)
+    {
+        closeMenu( entries );
+        return;
+    }
+
+    const GU_Detail *field_gdp;
+    SOP_Node *field_sopnode;
+    UT_StringArray tokens;
+    UT_String parm_token(parm->getToken());
+    parm_token.tokenize(tokens, "_");
+    int parm_index = tokens(1).toInt();
+    if( tokens(0) == "collisiongrp" || tokens(0) == "collisionvelgrp")
+    {
+        // Collision field
+        if( !sop->getNColliders() )
+        {
+            closeMenu( entries );
+            return;
+        }
+        const Field *collider = sop->getCollider( parm_index - 1 );
+        if( collider )
+        {
+            field_sopnode = collider->getSOPNode();
+            field_gdp = collider->getDetail();
+        }
+    }
+    else if( tokens(0) == "fieldgrp" )
+    {
+        // Generic field
+        if( !sop->getNFields() )
+        {
+            closeMenu( entries );
+            return;
+        }
+        const Field *field = sop->getField( parm_index - 1 );
+        if( field )
+        {
+            field_sopnode = field->getSOPNode();
+            field_gdp = field->getDetail();
+        }
+    }
+    else
+    {
+        closeMenu( entries );
+        return;
+    }
+
+    if( !field_sopnode || !field_gdp )
+    {
+        closeMenu( entries );
+        return;
+    }
+
+    // Get prim groups:
+    GA_PrimitiveGroup *primgrp;
+    int i = 0;
+    UT_String name;
+    GA_FOR_ALL_PRIMGROUPS( field_gdp, primgrp )
+    {
+        if( primgrp->isDetached() || primgrp->getInternal() )
+            continue;
+        name = primgrp->getName();
+        entries[i].setToken( name.buffer() );
+        entries[i].setLabel( name.buffer() );
+        i++;
+    }
+    // Get prim names
+    GA_ROHandleS name_hndl( field_gdp->findPrimitiveAttribute("name") );
+    UT_StringArray vectornames;
+    UT_String token;
+    if( name_hndl.isValid() )
+    {
+        entries[i].setTokenAndLabel(PRM_Name::mySeparator, PRM_Name::mySeparator);
+        i++;
+        const GA_AIFSharedStringTuple *nameAIF = 
+            name_hndl.getAttribute()->getAIFSharedStringTuple();
+        for( GA_AIFSharedStringTuple::iterator it = nameAIF->begin(name_hndl.getAttribute()); 
+                !it.atEnd(); it++ )
+        {
+            token = it.getString();
+            name = "@name=";
+            name += token;
+            entries[i].setToken( name.buffer() );
+            name = "@";
+            name += token;
+            entries[i].setLabel( name.buffer() );
+            if( token.countChar( '.' ) )
+            {
+                //cout << "Found vector volume" << endl;
+                token.eraseTail( 2 );
+                vectornames.append( token.buffer() );
+            }
+            i++;
+        }
+    }
+    // Add vector volumes entries
+    if( vectornames.entries( ) )
+    {
+        entries[i].setTokenAndLabel(PRM_Name::mySeparator, PRM_Name::mySeparator);
+        i++;
+        vectornames.sort();
+        vectornames.sortedRemoveDuplicates();
+        for( int a = 0; a < vectornames.entries( ); a++ )
+        {
+            token = vectornames(a);
+            name = "@name=";
+            name += token;
+            name += ".*";
+            entries[i].setToken( name.buffer() );
+            name = "@";
+            name += token;
+            name += ".*";
+            entries[i].setLabel( name.buffer() );
+            i++;
+        }
+    }
+
+    closeMenu( entries, i );
+
+    //sop->buildGroupsFromSop(field_sopnode, parm, spare, GA_ATTRIB_PRIMITIVE, 0, entries, size);
+    //sop->buildNamedPrims(1, entries, size, parm, true, true );
+
 }
 
 PRM_ChoiceList    
@@ -604,84 +824,110 @@ SOP_YAPS::m_emitterpointgroups_menu ((PRM_ChoiceListType)(PRM_CHOICELIST_TOGGLE)
 PRM_ChoiceList    
 SOP_YAPS::m_prevclrcustomattr_menu ((PRM_ChoiceListType)(PRM_CHOICELIST_REPLACE),
         buildPointFloatIntScalarVectorAttribMenu);
+
+PRM_ChoiceList
+SOP_YAPS::m_fieldgrp_menu ((PRM_ChoiceListType)(PRM_CHOICELIST_REPLACE),
+        buildFieldPrimsGroupsMenu);
+PRM_ChoiceList
+SOP_YAPS::m_fieldvelgrp_menu ((PRM_ChoiceListType)(PRM_CHOICELIST_TOGGLE),
+        buildFieldPrimsGroupsMenu);
+
 //
 // Parameters help
 //
 // Top layer
 const char  *SOP_YAPS::m_start_help                 = "Set simulation start frame. Sim will be rest at this frame";
 // Emitters tab
-const char  *SOP_YAPS::m_enableemitter_help         = "Enable particle emission from this emitter";
-const char  *SOP_YAPS::m_emituseinput_help          = "Use first input as source for this emitter";
-const char  *SOP_YAPS::m_emitsoppath_help           = "Use this SOP geometry as source";
-const char  *SOP_YAPS::m_emittype_help              = "Emission type. All point emission types";
-const char  *SOP_YAPS::m_emitrandom_help            = "Enable random point emission";
-const char  *SOP_YAPS::m_birth_help                 = "Birth rate. Number of particles to create per simulation step";
-const char  *SOP_YAPS::m_emitattr_help              = "Attribute used to control probability of emission. Float and integer attributes allowed. Probability will be measured between [0, 1]";
-const char  *SOP_YAPS::m_life_help                  = "How long thw particle will live (in seconds)";
-const char  *SOP_YAPS::m_lifevar_help               = "Particles will live the number of seconds in Life expectancy, plus or minus this number of seconds. Use 0 for no variance.";
-const char  *SOP_YAPS::m_inheritvel_help            = "Scale amount of velocity to inherit from source point";
-const char  *SOP_YAPS::m_vel_help                   = "Add to inherit velocity.";
-const char  *SOP_YAPS::m_var_help                   = "Add variance to inherit velocity. The node will add +/- from 0 to this number along each axis";
-const char  *SOP_YAPS::m_inheritattribs_help        = "Attributes to be inherited by emitted particles";
-const char  *SOP_YAPS::m_inheritgroups_help         = "Groups to be inherited by emitted particles";
+    const char  *SOP_YAPS::m_enableemitter_help         = "Enable particle emission from this emitter";
+    const char  *SOP_YAPS::m_emituseinput_help          = "Use first input as source for this emitter";
+    const char  *SOP_YAPS::m_emitsoppath_help           = "Use this SOP geometry as source";
+    const char  *SOP_YAPS::m_emittype_help              = "Emission type. All point emission types";
+    const char  *SOP_YAPS::m_emitrandom_help            = "Enable random point emission";
+    const char  *SOP_YAPS::m_birth_help                 = "Birth rate. Number of particles to create per simulation step";
+    const char  *SOP_YAPS::m_emitattr_help              = "Attribute used to control probability of emission. Float and integer attributes allowed. Probability will be measured between [0, 1]";
+    const char  *SOP_YAPS::m_life_help                  = "How long thw particle will live (in seconds)";
+    const char  *SOP_YAPS::m_lifevar_help               = "Particles will live the number of seconds in Life expectancy, plus or minus this number of seconds. Use 0 for no variance.";
+    const char  *SOP_YAPS::m_inheritvel_help            = "Scale amount of velocity to inherit from source point";
+    const char  *SOP_YAPS::m_vel_help                   = "Add to inherit velocity.";
+    const char  *SOP_YAPS::m_var_help                   = "Add variance to inherit velocity. The node will add +/- from 0 to this number along each axis";
+    const char  *SOP_YAPS::m_bounciness_help                   = "Particles collision bounciness";
+    const char  *SOP_YAPS::m_friction_help                   = "Particles collisions friction";
+    const char  *SOP_YAPS::m_inheritattribs_help        = "Attributes to be inherited by emitted particles";
+    const char  *SOP_YAPS::m_inheritgroups_help         = "Groups to be inherited by emitted particles";
+    const char  *SOP_YAPS::m_accurateemit_help          = "Sample emitter geometry at subsamples. More accurate emission, useful for fast moving emission points.";
 // Colliders tab
+    const char  *SOP_YAPS::m_enablecollider_help      = "Enable particle collisions with this geometry";
+    const char  *SOP_YAPS::m_collideruseinput_help    = "Collision geo use second input from the node";
+    const char  *SOP_YAPS::m_collidersoppath_help     = "Collision geo SOP path, in case it is not using second input.";
+    const char  *SOP_YAPS::m_collisiontype_help       = "Collision type. Depending on the nature of the collision geometry, different methods are used.";
+    const char  *SOP_YAPS::m_collisionbehaviour_help  = "Collision behaviour, how to react to collisions";
+    const char  *SOP_YAPS::m_collisiongrp_help        = "Use a group of primitives rather than the whole geometry.";
+    const char  *SOP_YAPS::m_collisionvelgrp_help     = "What volumes use for collision velocity";
+    const char  *SOP_YAPS::m_collisionthreshold_help  = "Particles inside this range to the collision surface may collide before actually hitting the surface. Useful to simulated kind of roughness in the collision surface. For density colliders, fog and metaballs, this will scale collision probability";
+    const char  *SOP_YAPS::m_collisionoffset_help     = "Offset from the collision surface.";
+    const char  *SOP_YAPS::m_collisionroughness_help  = "Simulates small imperfections on collision surface. Adding randomness to bounces directions. This values is a variance in degrees.";
+    const char  *SOP_YAPS::m_collisionbounciness_help = "Amount of energy accumulated after collision";
+    const char  *SOP_YAPS::m_collisionfriction_help   = "Friction between particles and collision surface. This is a force against the particle motion and the collision normal";
+    const char  *SOP_YAPS::m_scalecolvel_help         = "Scale collision object velocity";
+    const char  *SOP_YAPS::m_invertcollider_help      = "Invert collision field values. For SDF invert sign, for density or metaball fields use the complement of the density value,";
+    const char  *SOP_YAPS::m_accuratecollider_help    = "Sample collision geometry at subsamples. More accurate collision, useful for fast moving collision objects. Only polygons can be interpolated correctly.";
 // Fields tab
 // Simulation tab
-const char  *SOP_YAPS::m_gravity_help               = "Simulation world gravity acceleration";
-const char  *SOP_YAPS::m_useground_help             = "Enable generic ground collider";
-const char  *SOP_YAPS::m_groundheight_help          = "Ground height";
-const char  *SOP_YAPS::m_groundbehaviour_help       = "Ground collision behaviour";
-const char  *SOP_YAPS::m_groundroughness_help       = "Simulates small imperfections in ground surface. Adding randomness to bounces directions. This values is a variance in degrees.";
-const char  *SOP_YAPS::m_groundbounciness_help      = "Amount of energy accumulated after collision with ground";
-const char  *SOP_YAPS::m_groundfriction_help        = "Friction between particles and the ground. This is a force against the particle motion and the collision normal";
-const char  *SOP_YAPS::m_usedomain_help             = "Enable world domain";
-const char  *SOP_YAPS::m_domaincenter_help          = "Simulation domain center";
-const char  *SOP_YAPS::m_domainrotate_help          = "Simulation domain rotation";
-const char  *SOP_YAPS::m_domainsize_help            = "Simulation domain dimensions";
-const char  *SOP_YAPS::m_domainx_help               = "Close, calculate collisions with simulation domain X axis";
-const char  *SOP_YAPS::m_domainnegx_help            = "Close, calculate collisions with simulation domain -X axis";
-const char  *SOP_YAPS::m_domainy_help               = "Close, calculate collisions with simulation domain Y axis";
-const char  *SOP_YAPS::m_domainnegy_help            = "Close, calculate collisions with simulation domain -Y axis";
-const char  *SOP_YAPS::m_domainz_help               = "Close, calculate collisions with simulation domain Z axis";
-const char  *SOP_YAPS::m_domainnegz_help            = "Close, calculate collisions with simulation domain -Z axis";
-const char  *SOP_YAPS::m_domainbehaviour_help       = "Domain collisions behaviour";
-const char  *SOP_YAPS::m_domainroughness_help       = "Simulates small imperfections in ground surface. Adding randomness to bounces directions. This values is a variance in degrees.";
-const char  *SOP_YAPS::m_domainbounciness_help      = "Amount of energy accumulated after collision with domain";
-const char  *SOP_YAPS::m_domainfriction_help        = "Friction between particles and the domain. This is a force against the particle motion and the collision normal";
+    const char  *SOP_YAPS::m_gravity_help               = "Simulation world gravity acceleration";
+    const char  *SOP_YAPS::m_useground_help             = "Enable generic ground collider";
+    const char  *SOP_YAPS::m_groundheight_help          = "Ground height";
+    const char  *SOP_YAPS::m_groundbehaviour_help       = "Ground collision behaviour";
+    const char  *SOP_YAPS::m_groundroughness_help       = "Simulates small imperfections in ground surface. Adding randomness to bounces directions. This values is a variance in degrees.";
+    const char  *SOP_YAPS::m_groundbounciness_help      = "Amount of energy accumulated after collision with ground";
+    const char  *SOP_YAPS::m_groundfriction_help        = "Friction between particles and the ground. This is a force against the particle motion and the collision normal";
+    const char  *SOP_YAPS::m_usedomain_help             = "Enable world domain";
+    const char  *SOP_YAPS::m_domaincenter_help          = "Simulation domain center";
+    const char  *SOP_YAPS::m_domainrotate_help          = "Simulation domain rotation";
+    const char  *SOP_YAPS::m_domainsize_help            = "Simulation domain dimensions";
+    const char  *SOP_YAPS::m_domainx_help               = "Close, calculate collisions with simulation domain X axis";
+    const char  *SOP_YAPS::m_domainnegx_help            = "Close, calculate collisions with simulation domain -X axis";
+    const char  *SOP_YAPS::m_domainy_help               = "Close, calculate collisions with simulation domain Y axis";
+    const char  *SOP_YAPS::m_domainnegy_help            = "Close, calculate collisions with simulation domain -Y axis";
+    const char  *SOP_YAPS::m_domainz_help               = "Close, calculate collisions with simulation domain Z axis";
+    const char  *SOP_YAPS::m_domainnegz_help            = "Close, calculate collisions with simulation domain -Z axis";
+    const char  *SOP_YAPS::m_domainbehaviour_help       = "Domain collisions behaviour";
+    const char  *SOP_YAPS::m_domainroughness_help       = "Simulates small imperfections in ground surface. Adding randomness to bounces directions. This values is a variance in degrees.";
+    const char  *SOP_YAPS::m_domainbounciness_help      = "Amount of energy accumulated after collision with domain";
+    const char  *SOP_YAPS::m_domainfriction_help        = "Friction between particles and the domain. This is a force against the particle motion and the collision normal";
 // Attributes tab
-const char  *SOP_YAPS::m_stateattrs_help            = "Create boolean attributes that represents different particle states. Explodes pstate bitmask";
-const char  *SOP_YAPS::m_collisionattrs_help        = "Attributes with information about collision suffered by the particle, see help to know more about what information is saved";
-const char  *SOP_YAPS::m_speed_help                 = "Stores velocity length/amount";
+    const char  *SOP_YAPS::m_stateattrs_help            = "Create boolean attributes that represents different particle states. Explodes pstate bitmask";
+    const char  *SOP_YAPS::m_collisionattrs_help        = "Attributes with information about collision suffered by the particle, see help to know more about what information is saved";
+    const char  *SOP_YAPS::m_speed_help                 = "Stores velocity length/amount";
     // Groups
-    const char  *SOP_YAPS::m_justborngrp_help       = "Create a group called justBorn for just created particles";
-    const char  *SOP_YAPS::m_emittersgrp_help       = "Create groups for every emitter";
-    const char  *SOP_YAPS::m_emittersgrpprefix_help = "Prefix fro emitters groups names";
+        const char  *SOP_YAPS::m_justborngrp_help       = "Create a group called justBorn for just created particles";
+        const char  *SOP_YAPS::m_emittersgrp_help       = "Create groups for every emitter";
+        const char  *SOP_YAPS::m_emittersgrpprefix_help = "Prefix fro emitters groups names";
     // CVEX tab
 // Solver tab
-const char  *SOP_YAPS::m_substeps_help              = "Simulation steps per frame. More than 1 will perform oversampling, more samples per frame";
-const char  *SOP_YAPS::m_seed_help                  = "Set seed for simulation. Change it to get variations for the same sim";
-const char  *SOP_YAPS::m_ignoremass_help            = "Dont use mass in dynamic calcualtions";
-const char  *SOP_YAPS::m_mass_help                  = "Global mass scale. If mass attribute doesn't exists then it will assume a base mass of 1 for every particle, and this value will be effectively the particle mass.";
-const char  *SOP_YAPS::m_ignoredrag_help            = "Don't add an implicit drag into dynamic calculations. This implicit drag simulates a kind of air resist to particlemotion.";
-const char  *SOP_YAPS::m_drag_help                  = "Global drag scale. If drag attribute doesn't exists then it will assume a base drag of 1 for every particle, and this value will be effectively the drag amount.";
-const char  *SOP_YAPS::m_goalvel_help               = "Bounciness and friction will affect velocities until it is smaller than this value";
-const char  *SOP_YAPS::m_maxparticles_help          = "Controls the maximum number of particles that can exist in the simulation at any given moment. A value of 0 means particles can always be birthed.";
-const char  *SOP_YAPS::m_createpartprim_help        = "By default the resulting geometry will be just points. If you want to put them into a particle system primitive just check this option.";
-const char  *SOP_YAPS::m_debug_help                 = "Output useful information to the console. Different levels of verbosity useful to debug simulations.";
-const char  *SOP_YAPS::m_nomulti_help               = "Disable multi threading. Useful for debugging";
-const char  *SOP_YAPS::m_outputoutliner_help               = "Output simulation outliner info to the terminal";
-const char  *SOP_YAPS::m_showoutliner_help               = "Show a window with simulation outliner info ";
-const char  *SOP_YAPS::m_outputprofile_help               = "Output simulation profile info to the terminal. It will DISABLE multi threading";
+    const char  *SOP_YAPS::m_substeps_help              = "Simulation steps per frame. More than 1 will perform oversampling, more samples per frame";
+    const char  *SOP_YAPS::m_seed_help                  = "Set seed for simulation. Change it to get variations for the same sim";
+    const char  *SOP_YAPS::m_ignoremass_help            = "Dont use mass in dynamic calcualtions";
+    const char  *SOP_YAPS::m_mass_help                  = "Global mass scale. If mass attribute doesn't exists then it will assume a base mass of 1 for every particle, and this value will be effectively the particle mass.";
+    const char  *SOP_YAPS::m_ignoredrag_help            = "Don't add an implicit drag into dynamic calculations. This implicit drag simulates a kind of air resist to particlemotion.";
+    const char  *SOP_YAPS::m_drag_help                  = "Global drag scale. If drag attribute doesn't exists then it will assume a base drag of 1 for every particle, and this value will be effectively the drag amount.";
+    const char  *SOP_YAPS::m_goalvel_help               = "Bounciness and friction will affect velocities until it is smaller than this value";
+    const char  *SOP_YAPS::m_maxparticles_help          = "Controls the maximum number of particles that can exist in the simulation at any given moment. A value of 0 means particles can always be birthed.";
+    const char  *SOP_YAPS::m_createpartprim_help        = "By default the resulting geometry will be just points. If you want to put them into a particle system primitive just check this option.";
+    const char  *SOP_YAPS::m_debug_help                 = "Output useful information to the console. Different levels of verbosity useful to debug simulations.";
+    const char  *SOP_YAPS::m_nomulti_help               = "Disable multi threading. Useful for debugging";
+    const char  *SOP_YAPS::m_outputoutliner_help        = "Output simulation outliner info to the terminal";
+    const char  *SOP_YAPS::m_showoutliner_help          = "Show a window with simulation outliner info ";
+    const char  *SOP_YAPS::m_outputprofile_help         = "Output simulation profile info to the terminal. It will DISABLE multi threading";
 // Visualization tab
-const char  *SOP_YAPS::m_enableguides_help          = "Enable guides geometry, like particles bbox, ground, domain, etc ...";
-const char  *SOP_YAPS::m_groundsize_help            = "Ground collider preview size";
-const char  *SOP_YAPS::m_grounddiv_help             = "Ground collider preview divisions";
-const char  *SOP_YAPS::m_domaindiv_help             = "Domain collider preview divisions";
-const char *SOP_YAPS::m_enableprevclr_help          = "Enable particle color pre visualization based on attributes";
-const char *SOP_YAPS::m_prevclrattr_help            = "Attribute to use for color guide";
-const char *SOP_YAPS::m_prevclrcustomattr_help      = "Custom attribute for previz";
-const char *SOP_YAPS::m_prevclrattrremap_help       = "Remap max/min values from attribute into ramp";
-const char *SOP_YAPS::m_prevclrramp_help            = "Color ramp indexed by preview attribute.";
+    const char  *SOP_YAPS::m_enableguides_help          = "Enable guides geometry, like particles bbox, ground, domain, colliders and fields, etc ...";
+    const char  *SOP_YAPS::m_groundsize_help            = "Ground collider preview size";
+    const char  *SOP_YAPS::m_grounddiv_help             = "Ground collider preview divisions";
+    const char  *SOP_YAPS::m_domaindiv_help             = "Domain collider preview divisions";
+    const char *SOP_YAPS::m_enableprevclr_help          = "Enable particle color pre visualization based on attributes";
+    const char *SOP_YAPS::m_prevclrattr_help            = "Attribute to use for color guide";
+    const char *SOP_YAPS::m_prevclrcustomattr_help      = "Custom attribute for previz";
+    const char *SOP_YAPS::m_prevclrattrremap_help       = "Remap max/min values from attribute into ramp";
+    const char *SOP_YAPS::m_prevclrramp_help            = "Color ramp indexed by preview attribute.";
 
 
 
@@ -706,6 +952,10 @@ PRM_Conditional     SOP_YAPS::m_enableprevclr_disable("{ enableprevclr == 0 }");
 PRM_Conditional     SOP_YAPS::m_prevclrcustomattr_disable("{ enableprevclr == 0 } { prevclrattr != 6 }");
 PRM_Conditional     SOP_YAPS::m_prevclrremap_disable("{ enableprevclr == 0 } { prevclrattr == 3 } { prevclrattr == 2 }");
 PRM_Conditional     SOP_YAPS::m_prevclrramp_disable("{ enableprevclr == 0 } { prevclrattr == 3 }");
+PRM_Conditional     SOP_YAPS::m_enablecollider_disable("{ enablecollider_# == 0 }");
+PRM_Conditional     SOP_YAPS::m_collidersoppath_disable("{ enablecollider_# == 0 } { collideruseinput_# == 1 }");
+PRM_Conditional     SOP_YAPS::m_collisionbounce_disable("{ enablecollider_# == 0 } { collisionbehaviour_# != 3 }");
+PRM_Conditional     SOP_YAPS::m_invertcollider_disable("{ enablecollider_# == 0 } { collisiontype_# > 2 }");
 
 //
 // Parameters spare data
@@ -722,7 +972,7 @@ SOP_YAPS::previewColorRampSpare(PRM_SpareArgs()
 PRM_SpareData 
 SOP_YAPS::previewColorRampSpare("rampshowcontrolsdefault", "0",
         "rampcolordefault", 
-        "1pos ( 0 ) 1c ( 0 0 1 ) 1interp ( linear ) 2pos ( 1 ) 2c ( 1 1 1 ) 2interp ( linear )", 
+        //"1pos ( 0 ) 1c ( 0 0 1 ) 1interp ( linear ) 2pos ( 1 ) 2c ( 1 1 1 ) 2interp ( linear )", 
         0);
 
 #endif
@@ -732,8 +982,6 @@ SOP_YAPS::previewColorRampSpare("rampshowcontrolsdefault", "0",
 //
 
 // Emitter
-// Los menus dinamicos de atributos de puntos deben usar el SOP source no input
-// 0.
 PRM_Template 
 SOP_YAPS::m_emitter_parms[] = 
 {
@@ -743,14 +991,40 @@ SOP_YAPS::m_emitter_parms[] =
     PRM_Template(PRM_INT_E,      1, &m_emitters_names[4], PRMzeroDefaults, &m_emittype_menu, 0, 0, 0, 1, m_emittype_help, &m_enableemit_disable), // Emission type
     PRM_Template(PRM_INT,    1, &m_emitters_names[5],  PRMtenDefaults,  0, 0, 0, 0, 1, m_birth_help, &m_emittypepoints_disable), // Birth Rate
     PRM_Template(PRM_TOGGLE_E,      1, &m_emitters_names[6], PRMzeroDefaults, 0, 0, 0, 0, 1, m_emitrandom_help, &m_emittypepoints_disable), // Random emission
-    PRM_Template(PRM_STRING, 1, &m_emitters_names[7], &m_emitters_defaults[1], &m_emitterattrib_menu , 0, 0, 0, 1, m_emitattr_help, &m_emitrandom_disable), // Emitter attribute
+    PRM_Template(PRM_STRING, 1, &m_emitters_names[7], &m_emitters_defaults[0], &m_emitterattrib_menu , 0, 0, 0, 1, m_emitattr_help, &m_emitrandom_disable), // Emitter attribute
     PRM_Template(PRM_FLT,    1, &m_emitters_names[8],  PRMtenDefaults, 0, &m_life_range, 0, 0, 1, m_life_help, &m_enableemit_disable), // Life
     PRM_Template(PRM_FLT,    1, &m_emitters_names[9],  PRMzeroDefaults, 0, &m_lifevar_range, 0, 0, 1, m_lifevar_help, &m_enableemit_disable), // Life variance
     PRM_Template(PRM_FLT,    1, &m_emitters_names[10], PRMoneDefaults, 0, 0, 0, 0, 1, m_inheritvel_help, &m_enableemit_disable), // Inherit Velocity
     PRM_Template(PRM_XYZ,    3, &m_emitters_names[11], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_vel_help, &m_enableemit_disable), // Add Velocity
     PRM_Template(PRM_XYZ,    3, &m_emitters_names[12], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_var_help, &m_enableemit_disable), // Variance
-    PRM_Template(PRM_STRING, 1, &m_emitters_names[13], &m_emitters_defaults[0], &m_emitterpointattribs_menu, 0, 0, 0, 1, m_inheritattribs_help, &m_enableemit_disable), // Inherit attributes
-    PRM_Template(PRM_STRING, 1, &m_emitters_names[14], &m_emitters_defaults[0], &m_emitterpointgroups_menu, 0, 0, 0, 1, m_inheritgroups_help, &m_enableemit_disable), // Inherit groups
+    PRM_Template(PRM_FLT,    1, &m_emitters_names[13],  &m_simulation_defaults[3], 0, &m_lifevar_range, 0, 0, 1, m_bounciness_help, &m_enableemit_disable), // Collision bounciness
+    PRM_Template(PRM_FLT,    1, &m_emitters_names[14],  PRMpointOneDefaults, 0, &m_lifevar_range, 0, 0, 1, m_friction_help, &m_enableemit_disable), // Collision friction
+    PRM_Template(PRM_STRING, 1, &m_emitters_names[15], &m_emitters_defaults[1], &m_emitterpointattribs_menu, 0, 0, 0, 1, m_inheritattribs_help, &m_enableemit_disable), // Inherit attributes
+    PRM_Template(PRM_STRING, 1, &m_emitters_names[16], &m_emitters_defaults[1], &m_emitterpointgroups_menu, 0, 0, 0, 1, m_inheritgroups_help, &m_enableemit_disable), // Inherit groups
+    PRM_Template(PRM_TOGGLE_E,      1, &m_emitters_names[17], PRMzeroDefaults, 0, 0, 0, 0, 1, m_accurateemit_help, &m_enableemit_disable), // Accurate emission
+
+    PRM_Template()
+};
+
+// Collider
+PRM_Template 
+SOP_YAPS::m_collider_parms[] = 
+{
+    PRM_Template(PRM_TOGGLE, 1, &m_colliders_names[1], PRMoneDefaults, 0, 0, 0, 0, 1, m_enablecollider_help, 0), // Enable collider
+    PRM_Template(PRM_TOGGLE_E, 1, &m_colliders_names[2], PRMoneDefaults, 0, 0, 0, 0, 1, m_collideruseinput_help, &m_enablecollider_disable), // Use second input for emission
+    PRM_Template(PRM_STRING_OPREF, PRM_TYPE_DYNAMIC_PATH, 1, &m_colliders_names[3], PRMzeroDefaults, 0, 0, 0, &PRM_SpareData::sopPath, 1, m_collidersoppath_help, &m_collidersoppath_disable), // Collider SOP
+    PRM_Template(PRM_INT_E, 1, &m_colliders_names[4], PRMzeroDefaults, &m_collisiontype_menu, 0, 0, 0, 1, m_collisiontype_help, &m_enablecollider_disable), // Collision type
+    PRM_Template(PRM_ORD_E, 1, &m_colliders_names[5], PRMthreeDefaults, &m_collisionbehaviour_menu, 0, 0, 0, 1, m_collisionbehaviour_help, &m_enablecollider_disable), // Collision Behaviour
+    PRM_Template(PRM_STRING, 1, &m_colliders_names[6], PRMzeroDefaults, &m_fieldgrp_menu , 0, 0, 0, 1, m_collisiongrp_help, &m_enablecollider_disable), // Collider Group
+    PRM_Template(PRM_STRING, 1, &m_colliders_names[7], PRMzeroDefaults, &m_fieldvelgrp_menu , 0, 0, 0, 1, m_collisionvelgrp_help, &m_invertcollider_disable), // Velocity Volumes
+    PRM_Template(PRM_FLT, 1, &m_colliders_names[8],  PRMzeroDefaults, 0, &PRMradiusRange, 0, 0, 1, m_collisionthreshold_help, &m_enablecollider_disable), // Collision threshold
+    PRM_Template(PRM_FLT, 1, &m_colliders_names[9],  PRMzeroDefaults, 0, &PRMradiusRange, 0, 0, 1, m_collisionoffset_help, &m_enablecollider_disable), // Collision offset
+    PRM_Template(PRM_FLT, 1, &m_colliders_names[10], PRMzeroDefaults, 0, &PRMrolloffRange, 0, 0, 1, m_collisionroughness_help, &m_collisionbounce_disable), // Collision Roughness
+    PRM_Template(PRM_FLT, 1, &m_colliders_names[11], &m_simulation_defaults[3], 0, &PRMunitRange, 0, 0, 1, m_collisionbounciness_help, &m_collisionbounce_disable), // Collision Bounciness
+    PRM_Template(PRM_FLT, 1, &m_colliders_names[12], PRMpointOneDefaults, 0, &PRMunitRange, 0, 0, 1, m_collisionfriction_help, &m_collisionbounce_disable), // Collision Friction
+    PRM_Template(PRM_FLT, 1, &m_colliders_names[13], PRMoneDefaults, 0, &m_02R_range, 0, 0, 1, m_scalecolvel_help, &m_enablecollider_disable), // Scale collision velocity
+    PRM_Template(PRM_TOGGLE_E, 1, &m_colliders_names[14], PRMzeroDefaults, 0, 0, 0, 0, 1, m_invertcollider_help, &m_invertcollider_disable), // Invert collider
+    PRM_Template(PRM_TOGGLE_E, 1, &m_colliders_names[15], PRMzeroDefaults, 0, 0, 0, 0, 1, m_accuratecollider_help, &m_enablecollider_disable), // Accurate collider
 
     PRM_Template()
 };
@@ -767,6 +1041,7 @@ SOP_YAPS::myTemplateList[] = {
     // Emitters parameters
         PRM_Template(PRM_MULTITYPE_SWITCHER, m_emitter_parms, 1.0,  &m_emitters_names[0], PRMoneDefaults, &PRMfrequency10Range), // Emitter multiparm
     // Colliders parameters
+        PRM_Template(PRM_MULTITYPE_SWITCHER, m_collider_parms, 1.0,  &m_colliders_names[0], PRMoneDefaults, &PRMfrequency10Range), // Collider multiparm
     // Fields parameters
     // Simulation parameters
         PRM_Template(PRM_DIRECTION,     3, &m_simulation_names[0], &m_simulation_defaults[0], 0, 0, 0, 0, 1, m_gravity_help, 0), // Gravity
@@ -777,7 +1052,7 @@ SOP_YAPS::myTemplateList[] = {
                 m_groundbehaviour_help, &m_useground_disable), // Ground Behaviour
         PRM_Template(PRM_FLT,           1, &m_simulation_names[4], PRMzeroDefaults, 0, &PRMrolloffRange, 0, 0, 1, m_groundroughness_help, &m_usegroundbounce_disable), // Ground Roughness
         PRM_Template(PRM_FLT,           1, &m_simulation_names[5], &m_simulation_defaults[3], 0, &PRMunitRange, 0, 0, 1, m_groundbounciness_help, &m_usegroundbounce_disable), // Ground Bounciness
-        PRM_Template(PRM_FLT,           1, &m_simulation_names[6], PRMzeroDefaults, 0, &PRMunitRange, 0, 0, 1, m_groundfriction_help, &m_usegroundbounce_disable), // Ground Friction
+        PRM_Template(PRM_FLT,           1, &m_simulation_names[6], PRMpointOneDefaults, 0, &PRMunitRange, 0, 0, 1, m_groundfriction_help, &m_usegroundbounce_disable), // Ground Friction
         PRM_Template(PRM_TOGGLE_E,      1, &m_simulation_names[7], PRMzeroDefaults, 0, 0, 0, 0, 1, m_usedomain_help, 0), // Use Domain
         PRM_Template(PRM_XYZ,           3, &m_simulation_names[8], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_domaincenter_help, &m_usedomain_disable), // Domain Origin
         PRM_Template(PRM_XYZ,           3, &m_simulation_names[9], m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_domainrotate_help, &m_usedomain_disable), // Domain Rotate
@@ -792,7 +1067,7 @@ SOP_YAPS::myTemplateList[] = {
                 m_domainbehaviour_help, &m_usedomain_disable), // Ground Behaviour
         PRM_Template(PRM_FLT,           1, &m_simulation_names[18], PRMzeroDefaults, 0, &PRMrolloffRange, 0, 0, 1, m_domainroughness_help, &m_usedomainbounce_disable), // Domain Roughness
         PRM_Template(PRM_FLT,           1, &m_simulation_names[19], &m_simulation_defaults[3], 0, &PRMunitRange, 0, 0, 1, m_domainbounciness_help, &m_usedomainbounce_disable), // Domain Bounciness
-        PRM_Template(PRM_FLT,           1, &m_simulation_names[20], PRMzeroDefaults, 0, &PRMunitRange, 0, 0, 1, m_domainfriction_help, &m_usedomainbounce_disable), // Domain Friction
+        PRM_Template(PRM_FLT,           1, &m_simulation_names[20], PRMpointOneDefaults, 0, &PRMunitRange, 0, 0, 1, m_domainfriction_help, &m_usedomainbounce_disable), // Domain Friction
     // Attributes tab
         PRM_Template(PRM_SWITCHER,	sizeof(m_attributesSwitcherDefaults) / sizeof(PRM_Default), &m_attributes_names[0], m_attributesSwitcherDefaults),
         PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[1], PRMzeroDefaults, 0, 0, 0, 0, 1, m_stateattrs_help, 0), // State attributes
@@ -977,6 +1252,18 @@ SOP_YAPS::~SOP_YAPS()
 {
     if(m_particles_splitrange != 0)
         delete m_particles_splitrange;
+
+    // Clean arrays
+    if( !m_emitters.isEmpty( ) )
+    {
+        for( int i = 0; i < m_emitters.entries(); i++ )
+            delete m_emitters(i);
+    }
+    if( !m_colliders.isEmpty( ) )
+    {
+        for( int i = 0; i < m_colliders.entries(); i++ )
+            delete m_colliders(i);
+    }
 }
 
 
@@ -1056,10 +1343,9 @@ SOP_YAPS::birthParticle(const uint emitterIndex, const double sampleTime, const 
     // Check current number od particles is less than maximum, otherwise leave this function
     if ((gdp->getNumPoints() < m_maxparticles_prm) || (m_maxparticles_prm == 0))
     {
-
         // Source point offset
         GA_Offset srcptoff = GA_INVALID_OFFSET;
-        if(!m_emitters(emitterIndex).gdp)
+        if(!m_emitters(emitterIndex)->gdp)
         {
             addError(SOP_ERR_INVALID_SRC, "No geometry for emitter");
             return false;
@@ -1067,26 +1353,26 @@ SOP_YAPS::birthParticle(const uint emitterIndex, const double sampleTime, const 
         // Get next source point offset
         if(doRandom)
             // Random emission
-            srcptoff = m_emitters(emitterIndex).gdp->pointOffset(
-                    round(SYSrandom(m_seed) * m_emitters(emitterIndex).gdp->getNumPoints())
+            srcptoff = m_emitters(emitterIndex)->gdp->pointOffset(
+                    round(SYSrandom(m_seed) * m_emitters(emitterIndex)->gdp->getNumPoints())
                     );
         else
         {
             // Sequence emission
             // Reset point index counter
-            if (m_emitters(emitterIndex).sourceptnum >= m_emitters(emitterIndex).gdp->getNumPoints())
-                m_emitters(emitterIndex).sourceptnum = 0;
-            srcptoff = m_emitters(emitterIndex).gdp->pointOffset(m_emitters(emitterIndex).sourceptnum);
-            m_emitters(emitterIndex).sourceptnum++; // Move on to the next source point...
+            if (m_emitters(emitterIndex)->sourceptnum >= m_emitters(emitterIndex)->gdp->getNumPoints())
+                m_emitters(emitterIndex)->sourceptnum = 0;
+            srcptoff = m_emitters(emitterIndex)->gdp->pointOffset(m_emitters(emitterIndex)->sourceptnum);
+            m_emitters(emitterIndex)->sourceptnum++; // Move on to the next source point...
         }
         // Check emission attribute
-        if(m_emitters(emitterIndex).emitattrI_h.isValid())
-            if(m_emitters(emitterIndex).emitattrI_h.get(srcptoff) < 1)
+        if(m_emitters(emitterIndex)->emitattrI_h.isValid())
+            if(m_emitters(emitterIndex)->emitattrI_h.get(srcptoff) < 1)
                 // Dont emit if emit attribute is integer and is less than 1
                 return true;
-        if(m_emitters(emitterIndex).emitattrF_h.isValid())
+        if(m_emitters(emitterIndex)->emitattrF_h.isValid())
         {
-            if(m_emitters(emitterIndex).emitattrF_h.get(srcptoff) < SYSfastRandom(m_seed))
+            if(m_emitters(emitterIndex)->emitattrF_h.get(srcptoff) < SYSfastRandom(m_seed))
                 // Dont emit if rand probability is greater than our emit
                 // probability
                 return true;
@@ -1097,15 +1383,14 @@ SOP_YAPS::birthParticle(const uint emitterIndex, const double sampleTime, const 
         if(m_createpartprim_prm)
             m_pParticleSystem->appendParticle(ptoff);
 
-        // Initialise particle properties
+        // Initialise particle properties/attributes
         if (GAisValid(srcptoff))
         {
-            gdp->setPos3(ptoff, m_emitters(emitterIndex).gdp->getPos3(srcptoff));
-            m_emitters(emitterIndex).refmap.copyValue(GA_ATTRIB_POINT, ptoff, GA_ATTRIB_POINT, srcptoff);
-            // Init vel to N if there is nov in emitter
-            if(!m_emitters(emitterIndex).hasV && m_emitters(emitterIndex).hasN)
+            gdp->setPos3(ptoff, m_emitters(emitterIndex)->gdp->getPos3(srcptoff));
+            m_emitters(emitterIndex)->refmap.copyValue(GA_ATTRIB_POINT, ptoff, GA_ATTRIB_POINT, srcptoff);
+            // Init vel to N if there is no in emitter
+            if(!m_emitters(emitterIndex)->hasV && m_emitters(emitterIndex)->hasN)
                 m_v_h.set(ptoff, m_N_h.get(ptoff));
-
 
             // Add inherit vel and variance
             particlev = m_v_h.get(ptoff);
@@ -1124,6 +1409,8 @@ SOP_YAPS::birthParticle(const uint emitterIndex, const double sampleTime, const 
         }
 
         // Init attributes:
+        // Emitter index. Used to refer to attributes based on parameters
+        m_emitterindex_h.set( ptoff, emitterIndex );
         // id
         m_id_h.set(ptoff, m_particleIndexIt++);
         // Velocity
@@ -1141,10 +1428,10 @@ SOP_YAPS::birthParticle(const uint emitterIndex, const double sampleTime, const 
         if (m_justborngrp_prm)
             m_pjustborngrp->addOffset(ptoff);
         // Put particle into groups
-        for(int i = 0; i < m_emitters(emitterIndex).groups.entries(); i++)
+        for(int i = 0; i < m_emitters(emitterIndex)->groups.entries(); i++)
         {
-            if(m_emitters(emitterIndex).srcgroups(i)->containsOffset(srcptoff))
-                m_emitters(emitterIndex).groups(i)->addOffset(ptoff);
+            if(m_emitters(emitterIndex)->srcgroups(i)->containsOffset(srcptoff))
+                m_emitters(emitterIndex)->groups(i)->addOffset(ptoff);
         }
         if(m_emittersgrp_prm && m_emittersgrps(emitterIndex))
             m_emittersgrps(emitterIndex)->addOffset(ptoff);
@@ -1165,10 +1452,10 @@ SOP_YAPS::emit (const double sampleTime)
 
     for (int i = 0; i < m_emitters.entries(); i++)
     {
-        // Dont emit from empty emitters
-        if(!m_emitters(i).enable || 
-                m_emitters(i).gdp == 0 || 
-                !m_emitters(i).gdp->getNumPoints())
+        // Don't emit from empty emitters
+        if(!m_emitters(i)->enable || 
+                m_emitters(i)->gdp == 0 || 
+                !m_emitters(i)->gdp->getNumPoints())
             continue;
         //
         // Birth particles
@@ -1185,12 +1472,12 @@ SOP_YAPS::emit (const double sampleTime)
                 break;
             case 1: 
                 // Emit from all points
-                birthamount = m_emitters(i).gdp->getNumPoints();
-                m_emitters(i).sourceptnum = 0;
+                birthamount = m_emitters(i)->gdp->getNumPoints();
+                m_emitters(i)->sourceptnum = 0;
                 break;
             default:
                 // No emission, just in case
-                m_emitters(i).sourceptnum = 0;
+                m_emitters(i)->sourceptnum = 0;
                 birthamount = 0;
         }
         if(m_debug_prm > 2)
@@ -1202,7 +1489,6 @@ SOP_YAPS::emit (const double sampleTime)
             if(!birthParticle(i, sampleTime, randomemit))
                 return false;
         }
-
     }
 
     if( m_outputprofile_prm )
@@ -1248,7 +1534,7 @@ SOP_YAPS::processParticlesPartial(const UT_JobInfo &info)
     for (GA_Iterator it(m_particles_splitrange->getJobElementRange(info)); !it.atEnd(); ++it)
     {
         GA_Offset ptOffset = it.getOffset();
-        if(!processParticle(ptOffset))
+        if(!processParticle(ptOffset, &info))
         {
             addError(SOP_ERR_INVALID_SRC, "Error processing particle");
             return;
@@ -1257,7 +1543,7 @@ SOP_YAPS::processParticlesPartial(const UT_JobInfo &info)
 }
 
 bool
-SOP_YAPS::processParticle(const GA_Offset ptOffset)
+SOP_YAPS::processParticle(const GA_Offset ptOffset, const UT_JobInfo *info)
 {
     if( m_outputprofile_prm )
         m_timer.resumeTimer( "Update particles" );
@@ -1272,7 +1558,7 @@ SOP_YAPS::processParticle(const GA_Offset ptOffset)
     {
         m_pDeadParticles_grp->addOffset(ptOffset); // The particle should die!
         properties.state |= DEATH;
-        updateParticleAttributes(properties, ptOffset);
+        updateParticleAttributes(properties, ptOffset, info);
         return true;
     }
     if((properties.state & BIRTH) == BIRTH && properties.age > (m_tinc * 1.1))
@@ -1334,7 +1620,20 @@ SOP_YAPS::processParticle(const GA_Offset ptOffset)
         {
             hasCollided = true;
         }
-        // Collision volumes
+        // Collision fields
+        if( !hasCollided && m_colliders.entries() > 0 )
+        {
+            for( int i = 0; i < m_colliders.entries(); i++ )
+            {
+                if( !m_colliders( i )->isEnable() )
+                    continue;
+                if(  m_colliders( i )->solveFieldCollision( properties ) )
+                {
+                    hasCollided = true;
+                    break;
+                }
+            }
+        }
 
         if( m_outputprofile_prm )
             m_timer.stopTimer( "Solve particles collisions" );
@@ -1354,7 +1653,7 @@ SOP_YAPS::processParticle(const GA_Offset ptOffset)
     if ((properties.state & DEATH) == DEATH)
         m_pDeadParticles_grp->addOffset(ptOffset); // The particle should die!
 
-    updateParticleAttributes(properties, ptOffset);
+    updateParticleAttributes(properties, ptOffset, info);
     if( m_outputprofile_prm )
         m_timer.stopTimer( "Update particles" );
 
@@ -1409,9 +1708,25 @@ SOP_YAPS::timeStep(double sampleTime)
     return true;
 }
 
+bool 
+SOP_YAPS::timeStepGarbageCollector( const unsigned sample, const bool force )
+{
+    // For non accurate elements we only release stuff if we are at the last subsample
+    // For accurate elements we release stuff always.
+    if( !releaseEmitters( sample, force ) )
+        return error();
+
+    if( !releaseColliders( sample, force ) )
+        return error();
+
+    return true;
+}
+
+
 void 
 SOP_YAPS::resetAttribsHandlers ()
 {
+    m_emitterindex_h.clear();
     m_v_h.clear();
     m_id_h.clear();
     m_age_h.clear();
@@ -1427,6 +1742,8 @@ SOP_YAPS::resetAttribsHandlers ()
     m_N_h.clear();
     m_mass_h.clear();
     m_drag_h.clear();
+    m_bounciness_h.clear();
+    m_friction_h.clear();
 }
 
 
@@ -1466,6 +1783,7 @@ SOP_YAPS::initSystem(OP_Context &context)
     // Particles attributes
     //
     resetAttribsHandlers();
+    m_emitterindex_h = GA_RWHandleI( gdp->addIntTuple( GA_ATTRIB_POINT, GA_SCOPE_PRIVATE, "emitterindex", 1, GA_Defaults(0), 0, 0, GA_STORE_INT8 ) );
     m_id_h = GA_RWHandleI(gdp->addIntTuple(GA_ATTRIB_POINT, "id", 1));
     m_v_h = GA_RWHandleV3(gdp->addFloatTuple(GA_ATTRIB_POINT, "v", 3));
     if (m_v_h.isValid())
@@ -1576,17 +1894,18 @@ SOP_YAPS::initSystem(OP_Context &context)
     // Next operations are only done when a system reset is needed.
     m_reset = m_nowframe == m_start_prm;
     
-
-
-
     //
     // Add emitters
     //
     if(m_reset)
-        if(!addEmitters(context))
+        if(!addEmitters( context ))
             return false;
 
-    // TODO: Add colliders
+    //
+    // Add colliders
+    if(m_reset)
+        if(!addColliders( context ))
+            return false;
 
     // TODO: add fields
 
@@ -1618,6 +1937,11 @@ SOP_YAPS::cookMySop(OP_Context &context)
     /// Control user interruptions
     UT_Interrupt *pBoss = UTgetInterrupt();
     int          opId;
+    OP_Context   start_context( context ); /// Frame start time context
+    OP_Context   end_context( context ); /// Frame end time context
+    OP_Context   start_cur_context( context ); /// Sample start time context
+    OP_Context   end_cur_context( context ); /// Sample end time context
+    OP_Context   prev_cur_context( context ); /// Sample previous time context
 
 
     // Before we do anything, we must lock our inputs.  Before returning,
@@ -1625,21 +1949,23 @@ SOP_YAPS::cookMySop(OP_Context &context)
     if (lockInputs(context) >= UT_ERROR_ABORT)
         return error();
 
-    // Update parameters:
-    m_parmsdirty = updateParametersValues(m_now);
-
     // Get current time and init
     // Now, indicate that we are time dependent (i.e. have to cook every
     //	time the current frame changes).
     OP_Node::flags().setTimeDep(1);
 
-    // Grab channelnd command manager to get time info
-    chman = OPgetDirector()->getChannelManager();
+    // Grab channel and command manager to get time info
+    chman  = OPgetDirector()->getChannelManager();
     cmdman = OPgetDirector()->getCommandManager();
     // Current time, frame and time increment
-    m_now = context.getTime();
+    m_now      = context.getTime();
     m_nowframe = context.getFrame();
-    m_tinc = (chman->getSecsPerSample() * chman->getSampleStep()) / m_substeps_prm; 
+    // Update parameters:
+    m_parmsdirty = updateParametersValues( m_now );
+    m_tinc       = (chman->getSecsPerSample() * chman->getSampleStep()) / m_substeps_prm;
+    start_context.setTimeDep( true );
+    end_context.setTimeDep( true );
+
     
     // Start profiler
     if(m_outputprofile_prm)
@@ -1695,8 +2021,8 @@ SOP_YAPS::cookMySop(OP_Context &context)
         m_lastCookTime = chman->getTime(m_start_prm);
         if (!initSystem(context))
             return error();
-
     }
+
     //
     // Solve particle system
     //
@@ -1732,10 +2058,11 @@ SOP_YAPS::cookMySop(OP_Context &context)
                 m_timer.stopTimer( "Solve particles collisions" );
             }
 
+            // Update contexts
+            start_context.setTime( m_lastCookTime );
+            end_context.setTime( m_lastCookTime + ( m_tinc * m_substeps_prm ) );
             for (int sample = 0; sample < m_substeps_prm; sample++)
             {
-
-
                 UT_String label;
                 label.sprintf("Solving step %d", sample+1);
                 UT_AutoInterrupt        stepprogress(label.buffer(), pBoss);
@@ -1744,18 +2071,29 @@ SOP_YAPS::cookMySop(OP_Context &context)
                 {
                     cout << "\tSolve substep " << sample << " at time: " << m_lastCookTime << endl;
                 }
-                // Change context time
+                // Update current contexts
                 context.setTime(m_lastCookTime);
+                start_cur_context.setTime( m_lastCookTime );
+                end_cur_context.setTime( m_lastCookTime + m_tinc );
+                prev_cur_context.setTime( m_lastCookTime - m_tinc );
+                if( prev_cur_context.getFrame( ) < m_start_prm )
+                    prev_cur_context.setTime( m_lastCookTime );
                 // Update parameters:
                 parmsdirty = updateParametersValues(m_lastCookTime );
 
                 //
                 // Update inputs (emitters, colliders, fields ...)
                 //
-                if(!updateEmitters(sample, context))
+                if( !updateEmitters( sample, start_context, &start_cur_context ) )
                 {
                     return error();
                 }
+                if( !updateColliders( start_context, end_context, sample, &start_cur_context, 
+                            &end_cur_context, &prev_cur_context ) )
+                {
+                    return error();
+                }
+                // TODO: Update fields
 
                 //
                 // Simulation step
@@ -1763,6 +2101,12 @@ SOP_YAPS::cookMySop(OP_Context &context)
                 timeStep(m_lastCookTime);
                 if(stepprogress.wasInterrupted())
                     break;
+
+                // Release simulation step resources
+                if( !timeStepGarbageCollector( sample ) )
+                {
+                    return error();
+                }
 
                 // Update cooking time
                 m_lastCookTime += m_tinc;
@@ -1803,6 +2147,8 @@ SOP_YAPS::cookMyGuide1(OP_Context &context)
     // Init guide geo
     if (lockInputs(context) >= UT_ERROR_ABORT) return error();
     //float now = context.getTime();
+    if( !myGuide1 )
+        return error();
     myGuide1->clearAndDestroy();
 
     // Build guide geo
@@ -1829,6 +2175,8 @@ SOP_YAPS::cookMyGuide2(OP_Context &context)
     // Init guide geo
     if (lockInputs(context) >= UT_ERROR_ABORT) return error();
     //float now = context.getTime();
+    if( !myGuide2 )
+        return error();
     myGuide2->clearAndDestroy();
 
     if(m_enableguides_prm)
@@ -1861,7 +2209,38 @@ SOP_YAPS::cookMyGuide2(OP_Context &context)
             domain.transform(m_domainXform);
             myGuide2->merge(domain);
         }
+        // Add colliders bboxes
+        UT_BoundingBox bbox;
+        for(int i = 0; i < m_colliders.entries(); i++)
+        {
+            if(!(m_colliders( i )->isEnable(  ) && m_enablecollider_prm(i)))
+                continue;
+            if( !m_colliders( i )->isValid() )
+                continue;
+            GU_Detail box;
+            m_colliders( i )->getBBox( bbox );
+            box.cube( bbox.xmin(), bbox.xmax(), bbox.ymin(), bbox.ymax(), bbox.zmin(), bbox.zmax(), 
+                    0, 0, 0, 0, 1);
+
+            myGuide2->merge( box );
+        }
+        // Add fields bboxes
+        for(int i = 0; i < m_fields.entries(); i++)
+        {
+            if(!(m_fields( i )->isEnable(  ) && m_enablecollider_prm(i)))
+                continue;
+            if( !m_fields( i )->isValid() )
+                continue;
+            GU_Detail box;
+            m_fields( i )->getBBox( bbox );
+            box.cube( bbox.xmin(), bbox.xmax(), bbox.ymin(), bbox.ymax(), bbox.zmin(), bbox.zmax(), 
+                    0, 0, 0, 0, 1);
+
+            myGuide2->merge( box );
+        }
     }
+
+
 
     unlockInputs();
     return error();
@@ -1934,11 +2313,14 @@ SOP_YAPS::updateParametersValues (double now)
         m_life_prm.clear(); m_life_prm.resize(m_nemitters_prm);
         m_lifevar_prm.clear(); m_lifevar_prm.resize(m_nemitters_prm);
         m_inheritvel_prm.clear(); m_inheritvel_prm.resize(m_nemitters_prm);
+        m_bounciness_prm.clear(); m_bounciness_prm.resize(m_nemitters_prm);
+        m_friction_prm.clear(); m_friction_prm.resize(m_nemitters_prm);
         m_vel_prm.clear(); m_vel_prm.resize(m_nemitters_prm);
         m_var_prm.clear(); m_var_prm.resize(m_nemitters_prm);
         m_emitsoppath_prm.clear(); m_emitsoppath_prm.resize(m_nemitters_prm);
         m_inheritattribs_prm.clear(); m_inheritattribs_prm.resize(m_nemitters_prm);
         m_inheritgroups_prm.clear(); m_inheritgroups_prm.resize(m_nemitters_prm);
+        m_accurateemit_prm.clear(); m_accurateemit_prm.resize(m_nemitters_prm);
         for(int i = 1; i <= m_nemitters_prm; i++)
         {
             m_enableemitter_prm.insert(evalIntInst("enableemitter_#", &i, 0, now), i-1);
@@ -1949,6 +2331,8 @@ SOP_YAPS::updateParametersValues (double now)
             m_life_prm.insert(evalFloatInst("life_#", &i, 0, now), i-1);
             m_lifevar_prm.insert(evalFloatInst("lifevar_#", &i, 0, now), i-1);
             m_inheritvel_prm.insert(evalFloatInst("inheritvel_#", &i, 0, now), i-1);
+            m_bounciness_prm.insert(evalFloatInst("bounciness_#", &i, 0, now), i-1);
+            m_friction_prm.insert(evalFloatInst("friction_#", &i, 0, now), i-1);
             m_vel_prm.insert(UT_Vector3(
                         evalFloatInst("vel_#", &i, 0, now),
                         evalFloatInst("vel_#", &i, 1, now),
@@ -1959,6 +2343,7 @@ SOP_YAPS::updateParametersValues (double now)
                         evalFloatInst("var_#", &i, 1, now),
                         evalFloatInst("var_#", &i, 2, now)
                         ), i-1);
+            m_accurateemit_prm.insert(evalIntInst("accurateemit_#", &i, 0, 0), i-1);
             evalStringInst("emitsoppath_#", &i, m_emitsoppath_prm(i-1), 0, 0);
             evalStringInst("emitattr_#", &i, m_emitattr_prm(i-1), 0, 0);
             evalStringInst("inheritattribs_#", &i, m_inheritattribs_prm(i-1), 0, 0);
@@ -1966,6 +2351,40 @@ SOP_YAPS::updateParametersValues (double now)
         }
 
     // Colliders
+        m_ncolliders_prm  = evalInt("colliders", 0, 0);
+        m_enablecollider_prm.clear(); m_enablecollider_prm.resize(m_ncolliders_prm);
+        m_collideruseinput_prm.clear(); m_collideruseinput_prm.resize(m_ncolliders_prm);
+        m_collisiontype_prm.clear(); m_collisiontype_prm.resize(m_ncolliders_prm);
+        m_collisionbehaviour_prm.clear(); m_collisionbehaviour_prm.resize(m_ncolliders_prm);
+        m_collidersoppath_prm.clear(); m_collidersoppath_prm.resize(m_ncolliders_prm);
+        m_collisiongrp_prm.clear(); m_collisiongrp_prm.resize(m_ncolliders_prm);
+        m_collisionvelgrp_prm.clear(); m_collisionvelgrp_prm.resize(m_ncolliders_prm);
+        m_collisionthreshold_prm.clear(); m_collisionthreshold_prm.resize(m_ncolliders_prm);
+        m_collisionoffset_prm.clear(); m_collisionoffset_prm.resize(m_ncolliders_prm);
+        m_collisionroughness_prm.clear(); m_collisionroughness_prm.resize(m_ncolliders_prm);
+        m_collisionbounciness_prm.clear(); m_collisionbounciness_prm.resize(m_ncolliders_prm);
+        m_collisionfriction_prm.clear(); m_collisionfriction_prm.resize(m_ncolliders_prm);
+        m_scalecolvel_prm.clear(); m_scalecolvel_prm.resize(m_ncolliders_prm);
+        m_invertcollider_prm.clear(); m_invertcollider_prm.resize(m_ncolliders_prm);
+        m_accuratecollider_prm.clear(); m_accuratecollider_prm.resize(m_ncolliders_prm);
+        for(int i = 1; i <= m_ncolliders_prm; i++)
+        {
+            m_enablecollider_prm.insert(evalIntInst("enablecollider_#", &i, 0, now), i-1);
+            m_collideruseinput_prm.insert(evalIntInst("collideruseinput_#", &i, 0, 0), i-1);
+            evalStringInst("collidersoppath_#", &i, m_collidersoppath_prm(i-1), 0, 0);
+            evalStringInst("collisiongrp_#", &i, m_collisiongrp_prm(i-1), 0, 0);
+            evalStringInst("collisionvelgrp_#", &i, m_collisionvelgrp_prm(i-1), 0, 0);
+            m_collisiontype_prm.insert(evalIntInst("collisiontype_#", &i, 0, 0), i-1);
+            m_collisionbehaviour_prm.insert(evalIntInst("collisionbehaviour_#", &i, 0, 0), i-1);
+            m_collisionthreshold_prm.insert(evalFloatInst("collisionthreshold_#", &i, 0, now), i-1);
+            m_collisionoffset_prm.insert(evalFloatInst("collisionoffset_#", &i, 0, now), i-1);
+            m_collisionroughness_prm.insert(evalFloatInst("collisionroughness_#", &i, 0, now), i-1);
+            m_collisionbounciness_prm.insert(evalFloatInst("collisionbounciness_#", &i, 0, now), i-1);
+            m_collisionfriction_prm.insert(evalFloatInst("collisionfriction_#", &i, 0, now), i-1);
+            m_scalecolvel_prm.insert(evalFloatInst("scalecolvel_#", &i, 0, now), i-1);
+            m_invertcollider_prm.insert(evalIntInst("invertcollider_#", &i, 0, 0), i-1);
+            m_accuratecollider_prm.insert(evalIntInst("accuratecollider_#", &i, 0, 0), i-1);
+        }
     // Fields
     // Simulation
         m_gravity_prm[0]       = evalFloat("gravity", 0, now);
@@ -2072,11 +2491,11 @@ SOP_YAPS::updateParticleProperties (ParticleProperties &properties, const GA_Off
     properties.age   = m_age_h.get(ptOffset) + m_tinc;
     properties.life  = m_life_h.get(ptOffset);
     properties.vel   = m_v_h.get(ptOffset);
-    properties.pos   = gdp->getPos3(ptOffset);
+    properties.pos   = properties.initpos = gdp->getPos3(ptOffset);
     properties.state = m_state_h.get(ptOffset);;
     // Optional attributes that can exists in the particles and affect the
     // solver
-    if(!m_ignoremass_prm)
+    if(!m_ignoremass_prm) //Mass
     {
         properties.mass = m_mass_prm;
         if(m_mass_h.isValid())
@@ -2085,7 +2504,7 @@ SOP_YAPS::updateParticleProperties (ParticleProperties &properties, const GA_Off
     }
     else
         properties.mass = 1;
-    if(!m_ignoredrag_prm)
+    if(!m_ignoredrag_prm) // Drag
     {
         properties.drag = m_drag_prm;
         if(m_drag_h.isValid())
@@ -2093,10 +2512,20 @@ SOP_YAPS::updateParticleProperties (ParticleProperties &properties, const GA_Off
     }
     else
         properties.drag = 0;
+    if(m_bounciness_h.isValid()) // Bounciness
+        properties.bounciness = m_bounciness_h.get(ptOffset);
+    else
+        properties.bounciness = m_bounciness_prm( m_emitterindex_h.get( ptOffset ) );
+
+    if(m_friction_h.isValid()) // Friction
+        properties.friction = m_friction_h.get(ptOffset);
+    else
+        properties.friction = m_friction_prm( m_emitterindex_h.get( ptOffset ) );
 }
 
 void 
-SOP_YAPS::updateParticleAttributes (const ParticleProperties &properties, const GA_Offset ptOffset)
+SOP_YAPS::updateParticleAttributes (const ParticleProperties &properties, 
+        const GA_Offset ptOffset, const UT_JobInfo *info)
 {
     m_age_h.set(ptOffset, properties.age);
     m_v_h.set(ptOffset, properties.vel);
@@ -2134,7 +2563,15 @@ SOP_YAPS::updateParticleAttributes (const ParticleProperties &properties, const 
     if(m_speed_prm)
         m_speed_h.set(ptOffset, properties.vel.length());
     if(m_enableprevclr_prm)
+    {
+        // Particle preview color needs to interpolate a color from a ramp
+        // parameter. Seems that this operations is not thread safe
+        if( info )
+            info->lock();
         setParticlePrevClr(ptOffset, properties);
+        if( info )
+            info->unlock();
+    }
 }
 
 
@@ -2158,8 +2595,8 @@ SOP_YAPS::solveGroundCollision (ParticleProperties &properties, const float grou
                 break;
             case BOUNCE:
                 // Update vel and pos
-                solveCollisionVel(properties.vel, m_groundN, m_groundbounciness_prm, 
-                        m_groundfriction_prm, m_goalvel_prm, m_groundroughness_prm);
+                solveCollisionVel(properties, m_groundN, m_groundbounciness_prm, 
+                        m_groundfriction_prm, m_seed, m_goalvel_prm, m_groundroughness_prm);
                 properties.pos(1) = groundHeight;
                 break;
             case STICK:
@@ -2210,8 +2647,8 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
                 break;
             case BOUNCE:
                 // update vel and pos
-                solveCollisionVel(properties.vel, colN, m_domainbounciness_prm, 
-                        m_domainfriction_prm, m_goalvel_prm, m_domainroughness_prm);
+                solveCollisionVel(properties, colN, m_domainbounciness_prm, 
+                        m_domainfriction_prm, m_seed, m_goalvel_prm, m_domainroughness_prm);
                 inDomainPos(0) = -(m_domainsize_prm[0] * 0.5);
                 break;
             case STICK:
@@ -2239,8 +2676,8 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
                 break;
             case BOUNCE:
                 // update vel and pos
-                solveCollisionVel(properties.vel, colN, m_domainbounciness_prm, 
-                        m_domainfriction_prm, m_goalvel_prm, m_domainroughness_prm);
+                solveCollisionVel(properties, colN, m_domainbounciness_prm, 
+                        m_domainfriction_prm, m_seed, m_goalvel_prm, m_domainroughness_prm);
                 inDomainPos(0) = m_domainsize_prm[0] * 0.5;
                 break;
             case STICK:
@@ -2269,8 +2706,8 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
                 break;
             case BOUNCE:
                 // update vel and pos
-                solveCollisionVel(properties.vel, colN, m_domainbounciness_prm, 
-                        m_domainfriction_prm, m_goalvel_prm, m_domainroughness_prm);
+                solveCollisionVel(properties, colN, m_domainbounciness_prm, 
+                        m_domainfriction_prm, m_seed, m_goalvel_prm, m_domainroughness_prm);
                 inDomainPos(1) = -(m_domainsize_prm[1] * 0.5);
                 break;
             case STICK:
@@ -2298,8 +2735,8 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
                 break;
             case BOUNCE:
                 // update vel and pos
-                solveCollisionVel(properties.vel, colN, m_domainbounciness_prm, 
-                        m_domainfriction_prm, m_goalvel_prm, m_domainroughness_prm);
+                solveCollisionVel(properties, colN, m_domainbounciness_prm, 
+                        m_domainfriction_prm, m_seed, m_goalvel_prm, m_domainroughness_prm);
                 inDomainPos(1) = m_domainsize_prm[1] * 0.5;
                 break;
             case STICK:
@@ -2328,8 +2765,8 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
                 break;
             case BOUNCE:
                 // update vel and pos
-                solveCollisionVel(properties.vel, colN, m_domainbounciness_prm, 
-                        m_domainfriction_prm, m_goalvel_prm, m_domainroughness_prm);
+                solveCollisionVel(properties, colN, m_domainbounciness_prm, 
+                        m_domainfriction_prm, m_seed, m_goalvel_prm, m_domainroughness_prm);
                 inDomainPos(2) = -(m_domainsize_prm[2] * 0.5);
                 break;
             case STICK:
@@ -2357,8 +2794,8 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
                 break;
             case BOUNCE:
                 // update vel and pos
-                solveCollisionVel(properties.vel, colN, m_domainbounciness_prm, 
-                        m_domainfriction_prm, m_goalvel_prm, m_domainroughness_prm);
+                solveCollisionVel(properties, colN, m_domainbounciness_prm, 
+                        m_domainfriction_prm, m_seed, m_goalvel_prm, m_domainroughness_prm);
                 inDomainPos(2) = m_domainsize_prm[2] * 0.5;
                 break;
             case STICK:
@@ -2394,44 +2831,19 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
     return false;
 }
 
-UT_Vector3 
-SOP_YAPS::reflectVector (const UT_Vector3 &incident, const UT_Vector3 &normal)
-{
-    // TODO: look if it is possible to improve this using vector math, VMath.h
-    UT_Vector3 nI(incident);
-    nI.normalize();
-    UT_Vector3 nN(normal);
-    nN.normalize();
-    return nI - (2 * nN * nI.dot(nN));
-}
-
-void 
-SOP_YAPS::solveCollisionVel (UT_Vector3 &vel, const UT_Vector3 &colN, const fpreal32 bounciness,
-        const fpreal32 friction, const float goalvel, const float roughness)
-{
-    vel = vel.length() * reflectVector(vel, colN);
-    if(vel.length() > goalvel)
-    {
-        // Do bounciness (normal) and friction (tangential)
-        UT_Vector3 vN(colN * vel.dot(colN));
-        if(roughness)
-        {
-            UT_Matrix3 roughRot(1);
-            roughRot.rotate(const_cast<UT_Vector3&>(colN), TO_RAD(SYSfit(SYSfastRandom(m_seed), 0, 1, -roughness, roughness)));
-            vel = (((vel - vN) * roughRot) * friction) + (vN * bounciness);
-        }
-        else
-            vel = ((vel - vN) * friction) + (vN * bounciness);
-    }
-}
 
 bool
 SOP_YAPS::addEmitters(OP_Context &context)
 {
-    UT_String msg;
+    UT_String msg, err;
     if(m_debug_prm > 1)
         cout << "Adding emitters ..." << endl;
     // Clear emitters list
+    if( !m_emitters.isEmpty( ) )
+    {
+        for( int i = 0; i < m_emitters.entries(); i++ )
+            delete m_emitters(i);
+    }
     m_emitters.clear();
     m_emitters.resize(m_nemitters_prm);
     m_emittersgrps.clear();
@@ -2443,11 +2855,12 @@ SOP_YAPS::addEmitters(OP_Context &context)
     for (int i = 0; i < m_nemitters_prm; i ++)
     {
         msg.sprintf("Emitter %d", i);
-        Emitter emitter;
+        err = msg;
+        Emitter *emitter = new Emitter();
         OP_Node *tmp_node;
 
         // Init emitter
-        emitter.enable = m_enableemitter_prm(i);
+        emitter->enable = m_enableemitter_prm(i);
         //emitter.groups.clear();
         //emitter.srcgroups.clear();
 
@@ -2459,45 +2872,65 @@ SOP_YAPS::addEmitters(OP_Context &context)
             {
                 UT_String path;
                 tmp_node->getFullPath(path);
-                emitter.sopnode = getSOPNode(path);
-                if (!emitter.sopnode)
+                emitter->sopnode = getSOPNode(path);
+                err += " ,source from ";
+                err += path;
+                if (!emitter->sopnode)
                 {
-                    addError(SOP_ERR_INVALID_SRC, msg.buffer());
+                    addError(SOP_ERR_INVALID_SRC, err.buffer());
                     return false;
                 }
 
             }
             else
             {
-                addError(SOP_ERR_INVALID_SRC, msg.buffer());
+                addError(SOP_ERR_INVALID_SRC, err.buffer());
                 return false;
             }
             bool changed;
-            useInputSource(0, changed, false);
+            useInputSource(EMITTER, changed, false);
         }
         else
         {
-            emitter.sopnode = getSOPNode(m_emitsoppath_prm(i));
-            if(!emitter.sopnode)
+            emitter->sopnode = getSOPNode(m_emitsoppath_prm(i));
+            if(!emitter->sopnode)
             {
-                emitter.enable = false;
+                emitter->enable = false;
                 m_emitters.insert(emitter, i);
                 continue;
             }
-            addExtraInput(emitter.sopnode, OP_INTEREST_DATA); 
+            err += " ,source from ";
+            err += m_emitsoppath_prm(i);
+            addExtraInput(emitter->sopnode, OP_INTEREST_DATA); 
         }
 
-        if(!emitter.enable)
+        if(!emitter->enable)
         {
-            emitter.enable = false;
+            emitter->enable = false;
             m_emitters.insert(emitter, i);
             continue;
         }
 
-        emitter.gdp = emitter.sopnode->getCookedGeo(context);
-        if(emitter.gdp == 0)
+        //emitter->gdp = emitter->sopnode->getCookedGeo(context);
+        emitter->gdp_hnd = emitter->sopnode->getCookedGeoHandle( context );
+        if( emitter->gdp_hnd.isValid( ) )
         {
-            addError(SOP_ERR_INVALID_SRC, msg.buffer());
+            emitter->gdp_hnd.addPreserveRequest();
+            emitter->gdp = emitter->gdp_hnd.readLock();
+        }
+        if( !emitter->gdp_hnd.isValid( ) || !emitter->gdp )
+        {
+            if( emitter->gdp_hnd.isValid() )
+            {
+                emitter->gdp_hnd.unlock( emitter->gdp );
+                emitter->gdp_hnd.removePreserveRequest();
+                emitter->gdp_hnd = GU_ConstDetailHandle();
+            }
+            if(m_emituseinput_prm(i))
+                addError(SOP_ERR_INVALID_SRC, err.buffer());
+            else
+                addError(SOP_ERR_BADNODE, err.buffer());
+
             return false;
         }
 
@@ -2514,29 +2947,36 @@ SOP_YAPS::addEmitters(OP_Context &context)
             }
         }
 
-        // insert emitter
+        // Emitter needs to be accurate
+        emitter->accurateEmission = m_accurateemit_prm(i);
+
+        // Is time dependent
+        emitter->is_time_dependent = emitter->sopnode->isTimeDependent( context );
+
+
+       // insert emitter
         m_emitters.insert(emitter, i);
         if(m_debug_prm > 2)
         {
             UT_String path;
-            emitter.sopnode->getFullPath(path);
+            emitter->sopnode->getFullPath(path);
             cout << "\tAdding emitter " << i << ", from " << path << endl;
         }
         // Outliner
         buf.sprintf("%*c- %d:\n", 2, ' ', i);
         m_outliner += buf;
         UT_String path;
-        emitter.sopnode->getFullPath(path);
-        buf.sprintf("%*cSource geometry from %s\n", 4, ' ', path.buffer());
+        emitter->sopnode->getFullPath(path);
+        buf.sprintf("%*c- Source geometry from %s\n", 4, ' ', path.buffer());
         m_outliner += buf;
         if(!m_emittype_prm(i))
-            buf.sprintf("%*cEmit from points\n", 4, ' ');
+            buf.sprintf("%*c- Emit from points\n", 4, ' ');
         else
-            buf.sprintf("%*cEmit from all points\n", 4, ' ');
+            buf.sprintf("%*c- Emit from all points\n", 4, ' ');
         m_outliner += buf;
-        if(m_emitattr_prm(i).length() > 0)
+        if(m_emitrandom_prm(i) && m_emitattr_prm(i).length() > 0)
         {
-            GA_ROAttributeRef emitattr_r =  emitter.gdp->findPointAttribute(m_emitattr_prm(i).buffer());
+            GA_ROAttributeRef emitattr_r =  emitter->gdp->findPointAttribute(m_emitattr_prm(i).buffer());
             if(emitattr_r.isValid() && emitattr_r.getTupleSize() == 1)
             {
                 buf.sprintf("%*cEmit from attribute: %s\n", 4, ' ', emitattr_r.getAttribute()->getName());
@@ -2554,54 +2994,70 @@ SOP_YAPS::addEmitters(OP_Context &context)
 }
 
 bool
-SOP_YAPS::updateEmitters(const uint sample, const OP_Context &context)
+SOP_YAPS::updateEmitters( const uint sample, const OP_Context &start, const OP_Context *start_cur )
 {
     if(m_debug_prm > 1)
         cout << "\t- Updating emitters ..." << endl;
     if( m_outputprofile_prm )
         m_timer.addTiming("Update emitters");
+
+
+
     for(int i = 0; i < m_emitters.entries(); i++)
     {
-        if(!m_emitters(i).accurateEmission && sample > 0)
+        if(!(m_emitters(i)->enable && m_enableemitter_prm(i)))
+            continue;
+        // Update emitter
+        if( !updateEmitter( i, start, start_cur, sample  ) )
+            return false;
+    }
+
+
+
+    /*
+    for(int i = 0; i < m_emitters.entries(); i++)
+    {
+        if(!m_emitters(i)->accurateEmission && sample > 0)
             continue;
 
-        if(!(m_emitters(i).enable && m_enableemitter_prm(i)))
+        if(!(m_emitters(i)->enable && m_enableemitter_prm(i)))
             continue;
 
         if(m_emituseinput_prm(i))
         {
             bool changed;
-            useInputSource(0, changed, false);
+            useInputSource(EMITTER, changed, false);
         }
         else
         {
-            addExtraInput(m_emitters(i).sopnode, OP_INTEREST_DATA); 
+            addExtraInput(m_emitters(i)->sopnode, OP_INTEREST_DATA); 
         }
 
-        m_emitters(i).gdp = m_emitters(i).sopnode->getCookedGeo(const_cast<OP_Context&>(context));
-        if (m_emitters(i).gdp == 0)
+        m_emitters(i)->gdp = m_emitters(i)->sopnode->getCookedGeo(const_cast<OP_Context&>(start));
+        if (m_emitters(i)->gdp == 0)
         {
             addError(SOP_ERR_INVALID_SRC, "");
             return error();
         }
         // Emit attribute handlers
-        m_emitters(i).emitattrF_h.clear();
-        m_emitters(i).emitattrI_h.clear();
+        m_emitters(i)->emitattrF_h.clear();
+        m_emitters(i)->emitattrI_h.clear();
         if(m_emitattr_prm(i).length() > 0)
         {
-            GA_ROAttributeRef emitattr_r =  m_emitters(i).gdp->findPointAttribute(m_emitattr_prm(i).buffer());
+            GA_ROAttributeRef emitattr_r =  m_emitters(i)->gdp->findPointAttribute(m_emitattr_prm(i).buffer());
             if(emitattr_r.isValid() && emitattr_r.getTupleSize() == 1)
             {
                 if(emitattr_r.getStorageClass() == GA_STORECLASS_FLOAT)
-                    m_emitters(i).emitattrF_h.bind(emitattr_r.getAttribute());
+                    m_emitters(i)->emitattrF_h.bind(emitattr_r.getAttribute());
                 else if(emitattr_r.getStorageClass() == GA_STORECLASS_INT)
-                    m_emitters(i).emitattrI_h.bind(emitattr_r.getAttribute());
+                    m_emitters(i)->emitattrI_h.bind(emitattr_r.getAttribute());
             }
         }
         // Update emitter
         if(!updateEmitter(i))
             return false;
     }
+    */
 
     if( m_outputprofile_prm )
         m_timer.stopTimer("Update emitters");
@@ -2612,25 +3068,33 @@ SOP_YAPS::updateEmitters(const uint sample, const OP_Context &context)
 bool
 SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
 {
-    if(m_debug_prm > 2)
+    int indent = 4; // This is temporary
+
+    if( m_debug_prm > 2 && emitterGdp )
         cout << "\t\t- Update emitter " << index << endl;
+
     if(emitterGdp != 0)
-        m_emitters(index).gdp = emitterGdp;
+        m_emitters(index)->gdp = emitterGdp;
+
     // Whether or not to update attributes ref map or create it again
-    if(m_emitters(index).refmap.entries() > 0)
+    if(m_emitters(index)->refmap.entries() > 0)
     {
-        // Refmap already set with old source, replace it
-        m_emitters(index).refmap.replaceSource(*(m_emitters(index).gdp), false);
+        m_emitters(index)->refmap.replaceSource(*(m_emitters(index)->gdp), false);
     }
     else
     {
         // Create refmap
         // Create inherited attributes in particle system
-        m_emitters(index).refmap.bind(*gdp, *(m_emitters(index).gdp));
-        const GA_AttributeDict *dict = &(m_emitters(index).gdp->pointAttribs());
+        m_emitters(index)->refmap.bind(*gdp, *(m_emitters(index)->gdp));
+        const GA_AttributeDict *dict = &(m_emitters(index)->gdp->pointAttribs());
         const GA_Attribute *atr;
         UT_String name;
-        UT_String buf("    Inherit attributes: ");
+        UT_String buf;
+        UT_String buf2;
+
+        buf.sprintf( "%*c- Inherit attributes: ", indent, ' ' );
+        buf2.sprintf( "%*c- Attributes used by solver: ", indent, ' ' );
+
         for (GA_AttributeDict::iterator it = dict->begin(GA_SCOPE_PUBLIC);
                 !it.atEnd(); ++it)
         {
@@ -2650,17 +3114,42 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                     if(!strncmp(atr->getName(), "N", 1))
                     {
                         if(ref.isFloat() && ref.getTupleSize() == 3)
+                        {
                             m_N_h.bind(ref.getAttribute());
+                            //buf2 += "N ";
+                        }
                     }
                     else if(!strncmp(atr->getName(), "mass", 4))
                     {
                         if(ref.isFloat() && ref.getTupleSize() == 1)
+                        {
                             m_mass_h.bind(ref.getAttribute());
+                            buf2 += "mass ";
+                        }
                     }
                     else if(!strncmp(atr->getName(), "drag", 4))
                     {
                         if(ref.isFloat() && ref.getTupleSize() == 1)
+                        {
                             m_drag_h.bind(ref.getAttribute());
+                            buf2 += "drag ";
+                        }
+                    }
+                    else if(!strncmp(atr->getName(), "bounciness", 10))
+                    {
+                        if(ref.isFloat() && ref.getTupleSize() == 1)
+                        {
+                            m_bounciness_h.bind(ref.getAttribute());
+                            buf2 += "bounciness ";
+                        }
+                    }
+                    else if(!strncmp(atr->getName(), "friction", 8))
+                    {
+                        if(ref.isFloat() && ref.getTupleSize() == 1)
+                        {
+                            m_bounciness_h.bind(ref.getAttribute());
+                            buf2 += "friction ";
+                        }
                     }
                     else {  }
                     // Check if created attribute is going to used for preview
@@ -2695,13 +3184,21 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                 }
                 if(ref.isValid())
                 {
-                    m_emitters(index).refmap.append(ref.getAttribute(), atr);
+                    m_emitters(index)->refmap.append(ref.getAttribute(), atr);
                     // Check if there is velocity and normal attribute, needed
                     // of velocity initialisation
                     if(!strncmp(ref.getAttribute()->getName(), "v", 1) && ref.isFloat() && ref.getTupleSize() == 3)
-                        m_emitters(index).hasV = true;
+                    {
+                        m_emitters(index)->hasV = true;
+                        buf2 += "v ";
+                    }
                     if(!strncmp(ref.getAttribute()->getName(), "N", 1) && ref.isFloat() && ref.getTupleSize() == 3)
-                        m_emitters(index).hasN = true;
+                    {
+                        m_emitters(index)->hasN = true;
+                        if( !m_emitters(index)->hasV )
+                            buf2 += "N ";
+
+                    }
                 }
                 else
                 {
@@ -2715,26 +3212,31 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
         }
         // Outliner
         buf +="\n";
+        buf2 +="\n";
         if(m_reset)
+        {
             m_outliner += buf;
+            m_outliner += buf2;
+        }
     }
 
     // Update inherited groups
     GA_ElementGroup *ptgrp;
-    m_emitters(index).groups.clear();
-    m_emitters(index).srcgroups.clear();
-    UT_String buf = "    Inherit groups: ";
-    GA_FOR_ALL_POINTGROUPS	(m_emitters(index).gdp, ptgrp)
+    m_emitters(index)->groups.clear();
+    m_emitters(index)->srcgroups.clear();
+    UT_String buf;
+    buf.sprintf( "%*c- Inherit groups: ", indent, ' ' );
+    GA_FOR_ALL_POINTGROUPS	(m_emitters(index)->gdp, ptgrp)
     {
         UT_String name(ptgrp->getName());
         if(name.multiMatch(m_inheritgroups_prm(index)))
         {
-            uint grpIt = m_emitters(index).groups.append();
-            m_emitters(index).groups(grpIt) = gdp->findPointGroup(name.buffer());
-            if(!m_emitters(index).groups(grpIt))
+            uint grpIt = m_emitters(index)->groups.append();
+            m_emitters(index)->groups(grpIt) = gdp->findPointGroup(name.buffer());
+            if(!m_emitters(index)->groups(grpIt))
             {
-                m_emitters(index).groups(grpIt) = gdp->createElementGroup(GA_ATTRIB_POINT, name.buffer());
-                if(!m_emitters(index).groups(grpIt))
+                m_emitters(index)->groups(grpIt) = gdp->createElementGroup(GA_ATTRIB_POINT, name.buffer());
+                if(!m_emitters(index)->groups(grpIt))
                 {
                     UT_String errorMsg( "Cant map inherited point group ");
                     errorMsg += name;
@@ -2745,7 +3247,7 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                 buf += name;
                 buf += " ";
             }
-            m_emitters(index).srcgroups.append(ptgrp);
+            m_emitters(index)->srcgroups.append(ptgrp);
         }
     }
     // Outliner
@@ -2753,6 +3255,117 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
     if(m_reset)
         m_outliner += buf;
 
+    return true;
+}
+
+bool 
+SOP_YAPS::updateEmitter (const uint index, const OP_Context &start, const OP_Context *start_cur,
+        const uint sample)
+{
+    //int indent = 4; // This is temporary
+    UT_String err;
+
+    err.sprintf("Emitter %d", index);
+
+    if(m_debug_prm > 2)
+        cout << "\t\t- Update emitter " << index << endl;
+    
+    Emitter *emitter = m_emitters( index );
+
+
+
+
+    /*
+    if(m_emituseinput_prm(index))
+    {
+        bool changed;
+        useInputSource(EMITTER, changed, false);
+    }
+    else
+    {
+        addExtraInput(emitter->sopnode, OP_INTEREST_DATA); 
+    }
+    */
+
+    // Only update emitter attributes handlers is geometry is new or is changing
+    // along time
+    if( emitter->is_time_dependent  && ( sample == 0 || emitter->accurateEmission  ) )
+    {
+        if( m_debug_prm > 2 )
+            cout << "\t\t\t- Update emitter geometry" << endl;
+        // Lock emitter handlers and get gdp.
+        // This hasn't had an mpact in case emitter is not time dependent. Cooked
+        // geo will be just the same and nde won't be recooked.
+        // But locking geo allows to keep it consistent along the duration of the
+        // solving step
+        if( emitter->accurateEmission && start_cur )
+            emitter->gdp_hnd = 
+                //emitter->sopnode->getCookedGeoHandle( *( const_cast<OP_Context*>( start_cur ) ) );
+                emitter->sopnode->getCookedGeoHandle( const_cast<OP_Context&>( *start_cur ) );
+        else
+            emitter->gdp_hnd = 
+                emitter->sopnode->getCookedGeoHandle( const_cast<OP_Context&>( start ) );
+
+        if( emitter->gdp_hnd.isValid( ) )
+        {
+            emitter->gdp_hnd.addPreserveRequest();
+            emitter->gdp = emitter->gdp_hnd.readLock();
+        }
+        if( !emitter->gdp_hnd.isValid( ) || !emitter->gdp )
+        {
+            if( emitter->gdp_hnd.isValid() )
+            {
+                emitter->gdp_hnd.unlock( emitter->gdp );
+                emitter->gdp_hnd.removePreserveRequest();
+                emitter->gdp_hnd = GU_ConstDetailHandle();
+            }
+            if( m_emituseinput_prm( index ) )
+                addError(SOP_ERR_INVALID_SRC, err.buffer());
+            else
+                addError(SOP_ERR_BADNODE, err.buffer());
+
+            return error();
+        }
+        // Emit attribute handlers
+        emitter->emitattrF_h.clear();
+        emitter->emitattrI_h.clear();
+        if(m_emitattr_prm( index ).length() > 0)
+        {
+            GA_ROAttributeRef emitattr_r =  
+                emitter->gdp->findPointAttribute(m_emitattr_prm( index ).buffer());
+            if(emitattr_r.isValid() && emitattr_r.getTupleSize() == 1)
+            {
+                if(emitattr_r.getStorageClass() == GA_STORECLASS_FLOAT)
+                    emitter->emitattrF_h.bind(emitattr_r.getAttribute());
+                else if(emitattr_r.getStorageClass() == GA_STORECLASS_INT)
+                    emitter->emitattrI_h.bind(emitattr_r.getAttribute());
+            }
+        }
+    }
+
+
+    // Call generic updateEmitter
+    return updateEmitter( index );
+}
+
+bool 
+SOP_YAPS::releaseEmitters ( const unsigned sample, const bool force )
+{
+    for(int i = 0; i < m_emitters.entries(); i++)
+    {
+        // Don't release non time dependant emitter
+        if( !m_emitters( i )->is_time_dependent && !force )
+            continue;
+        //cout << "Release Emitter " << i << endl;
+        if( m_emitters( i )->gdp_hnd.isValid( ) )
+        {
+            if( m_emitters( i )->gdp_hnd.getPreserveRequest() )
+                m_emitters( i )->gdp_hnd.removePreserveRequest();
+            m_emitters( i )->gdp_hnd.unlock( m_emitters( i )->gdp );
+            m_emitters( i )->gdp_hnd = GU_ConstDetailHandle();
+            m_emitters( i )->gdp = 0;
+        }
+    }
     return true;
 }
 
@@ -2983,4 +3596,334 @@ SOP_YAPS::showOutlinerCallback (void *data, int index, fpreal32 time, const PRM_
     cmdstr += ")";
     sop->executePythonScript(cmdstr, time);
     return 0;
+}
+
+
+bool 
+SOP_YAPS::addColliders (OP_Context &context)
+{
+    UT_String msg, err;
+    if(m_debug_prm > 1)
+        cout << "Adding colliders ..." << endl;
+    // Clear colliders list
+    if( !m_colliders.isEmpty( ) )
+    {
+        for( int i = 0; i < m_colliders.entries(); i++ )
+            delete m_colliders(i);
+    }
+    m_colliders.clear();
+    m_colliders.resize(m_ncolliders_prm);
+    // Outliner
+    UT_String buf;
+    m_outliner += "\n- Colliders:\n";
+
+    for (int i = 0; i < m_ncolliders_prm; i ++)
+    {
+        msg.sprintf("Collider %d", i);
+        err = msg;
+        SOP_Node *sopnode = 0;
+        OP_Node *tmp_node;
+        bool enable = false;
+        //const GU_Detail *collidergdp;
+        GU_ConstDetailHandle collidergdp_hnd;
+
+        // Enable collider
+        enable = m_enablecollider_prm(i);
+
+        // Get source gdp
+        if(m_collideruseinput_prm(i))
+        {
+            tmp_node = this->getInput(COLLIDER);
+            sopnode = 0;
+            if(tmp_node)
+            {
+                UT_String path;
+                tmp_node->getFullPath(path);
+                err += " ,collider from ";
+                err += path;
+                sopnode = getSOPNode(path);
+
+            }
+            if( !sopnode )
+            {
+                // Init dummy collider
+                Field *collider = new Field( m_substeps_prm, m_tinc );
+                collider->setEnable( false );
+                m_colliders.insert(collider, i);
+                continue;
+            }
+            bool changed;
+            useInputSource(COLLIDER, changed, false);
+        }
+        else
+        {
+            sopnode = getSOPNode(m_collidersoppath_prm(i));
+            if(!sopnode)
+            {
+                // Init dummy collider
+                Field *collider = new Field( m_substeps_prm, m_tinc );
+                collider->setEnable( false );
+                m_colliders.insert(collider, i);
+                continue;
+            }
+            err += " ,collider from ";
+            err += m_collidersoppath_prm(i);
+            addExtraInput(sopnode, OP_INTEREST_DATA); 
+        }
+
+        collidergdp_hnd = sopnode->getCookedGeoHandle( context );
+        if( !collidergdp_hnd.isValid() )
+        {
+            if(m_collideruseinput_prm(i))
+                addError( SOP_ERR_INVALID_SRC, err.buffer() );
+            else
+                addError( SOP_ERR_BADNODE, err.buffer() );
+            return false;
+        }
+
+        // Init collider
+        Field *collider = new Field( collidergdp_hnd, Type::COLLISION, m_collisiontype_prm(i), 
+                m_collisiongrp_prm(i).buffer(), m_collisionvelgrp_prm(i).buffer(), m_substeps_prm, m_tinc );
+
+        collider->setEnable( enable );
+        collider->setSOPNode( sopnode );
+        collider->setTimeDep( collider->getSOPNode()->isTimeDependent( context ) );
+        // insert collider
+        m_colliders.insert(collider, i);
+        if( !updateFieldParms( collider, i, true, true ) )
+        {
+            addError(SOP_ERR_INVALID_SRC, "");
+            return error();
+        }
+
+        if( !collider->isValid() )
+        {
+            msg.sprintf("Invalid collider %d. Is the collision geometry not supported?", i);
+            err += "\nAre volumes named correctly? Is collision geometry being cooked correctly";
+            addWarning( SOP_ERR_INVALID_SRC, err.buffer() );
+            // Outliner
+            buf.sprintf("%*c- %d:\n", 2, ' ', i);
+            buf += m_colliders(i)->fieldOutliner(4);
+            m_outliner += buf;
+            continue;
+        }
+        if(m_debug_prm > 2)
+        {
+            UT_String path;
+            sopnode->getFullPath(path);
+            cout << "\tAdding collider " << i << ", from " << path << endl;
+        }
+        // Outliner
+        buf.sprintf("%*c- %d:\n", 2, ' ', i);
+        buf += m_colliders(i)->fieldOutliner(4);
+        m_outliner += buf;
+
+       if( m_colliders( i )->isEnable() )
+            if( !updateCollider( i ) )
+                return false;
+    }
+
+
+    return true;
+}
+
+
+bool 
+SOP_YAPS::updateColliders (const OP_Context &start, const OP_Context &end, 
+                const uint sample, const OP_Context *start_cur, 
+                const OP_Context *end_cur, const OP_Context *prev_cur)
+{
+    UT_String err;
+    if(m_debug_prm > 1)
+        cout << "\t- Updating colliders ..." << endl;
+    if( m_outputprofile_prm )
+        m_timer.addTiming("Update colliders");
+    for(int i = 0; i < m_colliders.entries(); i++)
+    {
+        err.sprintf("Collider %d ", i);
+        if(!(m_colliders( i )->isEnable(  ) && m_enablecollider_prm(i)))
+            continue;
+
+        if( !m_colliders( i )->isValid() )
+        {
+            UT_String path;
+            m_colliders( i )->getSOPNode()->getFullPath(path); 
+            err += "from ";
+            err += path;
+            err += "\nAre volumes named correctly? Is collision geometry being cooked correctly";
+            addWarning( SOP_ERR_INVALID_SRC, err.buffer() );
+            continue;
+        }
+
+        // Update collider
+        if( !updateCollider( i, start, end, sample, start_cur, end_cur, prev_cur ) )
+            return false;
+    }
+
+    if( m_outputprofile_prm )
+        m_timer.stopTimer("Update colliders");
+
+    return true;
+}
+
+bool 
+SOP_YAPS::updateCollider (const uint index, const GU_Detail *colliderGdp)
+{
+    if( m_debug_prm > 2 )
+        cout << "\t\t- Update collider " << index << endl;
+
+    if( !updateFieldParms( m_colliders( index ), index, true ) )
+    {
+        addError(SOP_ERR_INVALID_SRC, "");
+        return error();
+    }
+
+    if( colliderGdp != 0 )
+        m_colliders( index )->bind( colliderGdp );
+
+    m_colliders( index )->setEnable( m_enablecollider_prm( index ) );
+
+    return true;
+}
+
+bool 
+SOP_YAPS::updateCollider( const uint index, const OP_Context &start, const OP_Context &end,
+                const uint sample, const OP_Context *start_cur, 
+                const OP_Context *end_cur, const OP_Context *prev_cur )
+{
+    if( m_debug_prm > 2 )
+        cout << "\t\t- Update collider " << index << endl;
+
+
+    OP_Context   start_cur_ctx( start ); /// Sample start time context
+    OP_Context   end_cur_ctx( start ); /// Sample end time context
+    OP_Context   prev_cur_ctx( start ); /// Previous sample end time context
+
+    start_cur_ctx.setTimeDep( true );
+    end_cur_ctx.setTimeDep( true );
+    start_cur_ctx.setTime( start.getTime( ) + ( sample * m_tinc ) );
+    end_cur_ctx.setTime( start_cur_ctx.getTime( ) + m_tinc );
+    prev_cur_ctx.setTime( start_cur_ctx.getTime( ) - m_tinc );
+
+    // Update colliders parameters
+    m_colliders( index )->setEnable( m_enablecollider_prm( index ) );
+    if( !updateFieldParms( m_colliders( index ), index, true ) )
+    {
+        addError(SOP_ERR_INVALID_SRC, "");
+        return error();
+    }
+
+    // Update geometry if needed
+    if( m_colliders( index )->isTimeDep() && ( sample == 0 || m_colliders( index )->getAccurate( ) ) )
+    {
+        if( m_debug_prm > 2 )
+            cout << "\t\t\t- Update collider geometry" << endl;
+
+        if(m_collideruseinput_prm( index ))
+        {
+            bool changed;
+            useInputSource(COLLIDER, changed, false);
+            //cout << "Has collider changed?: " << changed << endl;
+        }
+        else
+        {
+            addExtraInput( m_colliders( index )->getSOPNode( ), OP_INTEREST_DATA ); 
+        }
+
+        if( m_colliders( index )->isAuxiliaryGeoNeeded() )
+        {
+            if( m_colliders( index )->getAccurate( ) && start_cur && end_cur  )
+            {
+                if( m_colliders( index )->isSecondayAuxiliaryGeoNeeded() ) 
+                {
+                    if (!m_colliders( index )->refreshGdpFromSOP( end_cur_ctx, true, &start_cur_ctx, &prev_cur_ctx ))
+                    {
+                        addError( SOP_ERR_INVALID_SRC, "" );
+                        return error();
+                    }
+                }
+                else
+                {
+                    if (!m_colliders( index )->refreshGdpFromSOP( end_cur_ctx, true, &start_cur_ctx ))
+                    {
+                        addError( SOP_ERR_INVALID_SRC, "" );
+                        return error();
+                    }
+                }
+            }
+            else
+            {
+                std::cout << "Refesh collider detail" << std::endl;
+                if (!m_colliders( index )->refreshGdpFromSOP( end, true, &start ))
+                {
+                    addError( SOP_ERR_INVALID_SRC, "" );
+                    return error();
+                }
+            }
+
+        }
+        else
+        {
+            if( m_colliders( index )->getAccurate( ) && end_cur)
+            {
+                if ( !m_colliders( index )->refreshGdpFromSOP( end_cur_ctx ) )
+                {
+                    addError( SOP_ERR_INVALID_SRC, "" );
+                    return error();
+                }
+            }
+            else
+            {
+                if ( !m_colliders( index )->refreshGdpFromSOP( end ) )
+                {
+                    addError( SOP_ERR_INVALID_SRC, "" );
+                    return error();
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+bool 
+SOP_YAPS::releaseColliders ( const unsigned sample, const bool force )
+{
+    for(int i = 0; i < m_colliders.entries(); i++)
+    {
+        //cout << "Release Collider " << i << endl;
+        if( !m_colliders( i )->releaseField( sample, force ) )
+        {
+            addError( SOP_ERR_INVALID_SRC, "" );
+            return error();
+        }
+    }
+    return true;
+}
+
+bool 
+SOP_YAPS::updateFieldParms (Field *field, int i, bool iscollider, bool iscreated)
+{
+    if( iscollider )
+    {
+        field->setCollisionThreshold( m_collisionthreshold_prm(i) );
+        field->setCollisionOffset( m_collisionoffset_prm(i) );
+        field->setCollisionRoughness( m_collisionroughness_prm(i) );
+        field->setCollisionBounciness( m_collisionbounciness_prm(i) );
+        field->setCollisionFriction( m_collisionfriction_prm(i) );
+        field->setVectorFieldScale( m_scalecolvel_prm(i) );
+        if( iscreated )
+        {
+            field->setCollisionBehaviour( m_collisionbehaviour_prm(i) );
+            field->setInvert( m_invertcollider_prm(i) );
+            field->setAccurate( m_accuratecollider_prm(i) );
+            field->setTimeIncrement( m_tinc );
+        }
+    }
+
+    // Update from globals
+    field->setSeed( m_seed );
+    field->setGoalVel( m_goalvel_prm );
+
+    return true;
 }
