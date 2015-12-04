@@ -3,6 +3,8 @@ YAPS Release Notes
 
 v0.2
 --------------------------
+* Colliders implemented.
+* Several minor bugs
 
 
 v0.1

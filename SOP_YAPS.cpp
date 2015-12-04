@@ -16,7 +16,7 @@
     *
     * Created:	    July 04, 2014 - 11:04 AM
     *
-    * Last Change: December 02, 2015 - 10:38 AM.
+    * Last Change: December 04, 2015 - 15:43 PM.
                         m_intersect->init();
     *
  */
@@ -76,7 +76,7 @@ newSopOperator(OP_OperatorTable *table)
                 "YAPS",
                 SOP_YAPS::myConstructor,
                 SOP_YAPS::myTemplateList,
-                0,	// Min required sources
+                1,	// Min required sources
                 3,	// Maximum sources
                 0));
     const char *version =  "0.17";
@@ -85,8 +85,8 @@ newSopOperator(OP_OperatorTable *table)
 }
 
 // Version
-const char  *SOP_YAPS::m_version      = "0.17";
-const char  *SOP_YAPS::m_labelversion = "YAPS 0.17";
+const char  *SOP_YAPS::m_version      = "0.2";
+const char  *SOP_YAPS::m_labelversion = "YAPS 0.2";
 
 //
 // Parameters names
@@ -95,7 +95,7 @@ const char  *SOP_YAPS::m_labelversion = "YAPS 0.17";
 PRM_Name 
 SOP_YAPS::m_names[] = {
     PRM_Name("start",	    "Start Frame"),
-    PRM_Name("version",	    ""),
+    PRM_Name("version",	    SOP_YAPS::m_labelversion),
 };
 
 PRM_Name SOP_YAPS::m_simSwitcher_names = "sim_switcher";
@@ -260,7 +260,8 @@ SOP_YAPS::m_zeroOnePairDefaults[2] = {
 PRM_Default 
 SOP_YAPS::m_defaults[] = {
     PRM_Default(1, "$FSTART"), // Start frame
-    PRM_Default(1, SOP_YAPS::m_labelversion), // Start frame
+    //PRM_Default(1, SOP_YAPS::m_labelversion), // Version
+    PRM_Default(1, ""), // Version
 };
 
 // Tabs
@@ -270,7 +271,7 @@ SOP_YAPS::m_simSwitcherDefaults[] = {
     PRM_Default(1, "EMITTERS"), 
     PRM_Default(1, "COLLIDERS"), 
     PRM_Default(0, "FIELDS"), 
-    PRM_Default(22, "SIMULATION"), 
+    PRM_Default(21, "SIMULATION"), 
     PRM_Default(1, "ATTRIBUTES"), 
     PRM_Default(14, "SOLVER"), 
     PRM_Default(10, "VISUALIZATION"), 
@@ -1045,7 +1046,6 @@ SOP_YAPS::myTemplateList[] = {
     // Fields parameters
     // Simulation parameters
         PRM_Template(PRM_DIRECTION,     3, &m_simulation_names[0], &m_simulation_defaults[0], 0, 0, 0, 0, 1, m_gravity_help, 0), // Gravity
-        PRM_Template(PRM_SEPARATOR),    // Separator
         PRM_Template(PRM_TOGGLE_E,      1, &m_simulation_names[1], PRMzeroDefaults, 0, 0, 0, 0, 1, m_useground_help, 0), // Use Ground
         PRM_Template(PRM_FLT,           1, &m_simulation_names[2], PRMzeroDefaults, 0, &PRMdistRange, 0, 0, 1, m_groundheight_help, &m_useground_disable), // Ground Height
         PRM_Template(PRM_ORD_E,         1, &m_simulation_names[3], PRMthreeDefaults, &m_collisionbehaviour_menu, 0, 0, 0, 1,
@@ -1079,7 +1079,7 @@ SOP_YAPS::myTemplateList[] = {
             PRM_Template(PRM_STRING, 1, &m_attributes_names[6],  &m_attributes_defaults[0], 0, 0, 0, 0, 1, m_emittersgrpprefix_help, &m_emittersgrpprefix_disable), // Emitters Groups Name Prefix
         // CVEX parameters
     // Solver parameters
-    PRM_Template(PRM_INT_E,    1, &m_solver_names[0],  PRMoneDefaults,  0, &m_substeps_range, 0, 0, 1, m_substeps_help, 0), // Substeps
+        PRM_Template(PRM_INT_E,    1, &m_solver_names[0],  PRMoneDefaults,  0, &m_substeps_range, 0, 0, 1, m_substeps_help, 0), // Substeps
         PRM_Template(PRM_INT,           1, &m_solver_names[1],  PRMzeroDefaults, 0, 0,0, 0, 1, m_seed_help, 0), // Seed
         PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[2], PRMzeroDefaults, 0, 0, 0, 0, 1, m_ignoremass_help, 0), // Ignore mass
         PRM_Template(PRM_FLT,           1, &m_solver_names[3], PRMoneDefaults, 0, &PRMexpRange, 0, 0, 1, m_mass_help, &m_mass_disable), // Mass

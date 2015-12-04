@@ -55,7 +55,7 @@ debug: 		default
 ifdef SHOW
 DNPKG = dnpkg.panic
 # package version for this release
-VERSION = 0.1
+VERSION = 0.2
 PACKAGE = SOP_YAP
 cycle: install
 	$(DNPKG) cycle -f $(PACKAGE) $(VERSION) $(USER)
