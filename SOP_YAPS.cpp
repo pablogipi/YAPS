@@ -16,7 +16,7 @@
     *
     * Created:	    July 04, 2014 - 11:04 AM
     *
-    * Last Change: December 04, 2015 - 15:43 PM.
+    * Last Change: July 08, 2016 - 18:48 PM.
                         m_intersect->init();
     *
  */
@@ -32,11 +32,13 @@
 //#include <UT/UT_AutoInterrupt.h>
 //#include <UT/UT_RandomSequence.h>
 #include <UT/UT_StopWatch.h>
+#include <UT/UT_Version.h>
 
 #include <GA/GA_Stat.h>
 #include <GA/GA_AttributeRefMap.h>
 #include <GA/GA_AttributeFilter.h>
 #include <GA/GA_AttributeDict.h>
+#include <GA/GA_SplittableRange.h>
 
 #include <GU/GU_Detail.h>
 #include <GU/GU_PrimMesh.h>
@@ -80,8 +82,8 @@ newSopOperator(OP_OperatorTable *table)
                 3,	// Maximum sources
                 0));
     const char *version =  "0.17";
-    cout << endl << endl << "YAPS version: " << version << endl;
-    cout << "Compiled on: " << BUILDSTAMP << endl;
+    std::cout << std::endl << std::endl << "YAPS version: " << version << std::endl;
+    std::cout << "Compiled on: " << BUILDSTAMP << std::endl;
 }
 
 // Version
@@ -147,6 +149,16 @@ SOP_YAPS::m_colliders_names[] = {
 // Fields tab
 PRM_Name 
 SOP_YAPS::m_fields_names[] = {
+    PRM_Name("fields",           "Fields"),
+    PRM_Name("enablefield_#",    "Enable Field"),
+    PRM_Name("fielduseinput_#",  "Use Third Input"),
+    PRM_Name("fieldsoppath_#",   "Field SOP"),
+    PRM_Name("fieldtype_#",      "Field Type"),
+    PRM_Name("fieldbehaviour_#", "Field Behaviour"),
+    PRM_Name("fieldgrp_#",       "Field Group"),
+    PRM_Name("scalefield_#",      "Scale Field"),
+    PRM_Name("invertfield_#",     "Invert"),
+    PRM_Name("accuratefield_#",  "Accurate Field")
 };
 
 // Simulation tab
@@ -270,7 +282,7 @@ PRM_Default
 SOP_YAPS::m_simSwitcherDefaults[] = {
     PRM_Default(1, "EMITTERS"), 
     PRM_Default(1, "COLLIDERS"), 
-    PRM_Default(0, "FIELDS"), 
+    PRM_Default(1, "FIELDS"), 
     PRM_Default(21, "SIMULATION"), 
     PRM_Default(1, "ATTRIBUTES"), 
     PRM_Default(14, "SOLVER"), 
@@ -403,6 +415,34 @@ PRM_ChoiceList
 SOP_YAPS::m_collisionbehaviour_menu = PRM_ChoiceList((PRM_ChoiceListType)
         (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_collisionbehaviour_menu_items);
 
+// Field type
+PRM_Item
+SOP_YAPS::m_fieldtype_menu_items[] = {
+    PRM_Item("0",   "Autodetect"),
+    PRM_Item("1",   "Volume"),
+    PRM_Item("3",   "Point cloud"),
+    PRM_Item("3",   "Metaballs"),
+    PRM_Item("4",   "Surface"),
+    PRM_Item(0),
+};
+PRM_ChoiceList
+SOP_YAPS::m_fieldtype_menu = PRM_ChoiceList((PRM_ChoiceListType)
+        (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_fieldtype_menu_items);
+
+// Field behaviour
+PRM_Item
+SOP_YAPS::m_fieldbehaviour_menu_items[] = {
+    PRM_Item("0",   "Force (TODO)"),
+    PRM_Item("1",   "Advect (TODO)"),
+    PRM_Item("2",   "Drag (TODO)"),
+    PRM_Item("3",   "Kill (TODO)"),
+    PRM_Item("4",   "Target (TODO)"),
+    PRM_Item(0),
+};
+PRM_ChoiceList
+SOP_YAPS::m_fieldbehaviour_menu = PRM_ChoiceList((PRM_ChoiceListType)
+        (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_fieldbehaviour_menu_items);
+
 // Preview color attr
 PRM_Item
 SOP_YAPS::m_prevclrattr_menu_items[] = {
@@ -442,14 +482,14 @@ SOP_YAPS::m_prevclrramppresets_menu = PRM_ChoiceList((PRM_ChoiceListType)
  *{
  *    SOP_YAPS *sop = (SOP_YAPS *)data;
  *    const int         input = 0; // input from which to obtain attribs
- *    cout << "Entries: " << size << endl;
- *    cout << "Test token: " << entries[2].getLabel() << endl;
- *    cout << "Test token: " << entries[100].getLabel() << endl;
+ *    std::cout << "Entries: " << size << std::endl;
+ *    std::cout << "Test token: " << entries[2].getLabel() << std::endl;
+ *    std::cout << "Test token: " << entries[100].getLabel() << std::endl;
  *
  *    if (sop) {
  *        sop->fillAttribNameMenu( entries, size, GEO_POINT_DICT, input,
  *                SOP_Node::approveUserAttribsOnlyCB );
- *    cout << "Entries2: " << size << endl;
+ *    std::cout << "Entries2: " << size << std::endl;
  *    }
  *}
  */
@@ -595,11 +635,11 @@ buildEmitterPointAttribMenu(void *data, PRM_Name *entries, int size,
         return;
     }
 
-    bool(*approve)(const GA_Attribute *, void *);
+    bool(*approve)(const GA_Attribute *, void *) = 0;
     if(!strcmp(tokens(0).buffer(), "emitattr"))
         approve = SOP_YAPS::approveUserFloatIntAttribsOnlyCB;
-    else
-        approve = SOP_Node::approveUserAttribsOnlyCB;
+    //else
+        //approve = SOP_Node::approveUserAttribsOnlyCB;
 
     const GA_AttributeDict *dict = &(sourcegdp->pointAttribs());
     const GA_Attribute *atr;
@@ -616,7 +656,7 @@ buildEmitterPointAttribMenu(void *data, PRM_Name *entries, int size,
     {
         atr = it.attrib();
         name = atr->getName();
-        if(approve(atr, data))
+        if(!approve || approve(atr, data))
         {
             entries[i].setToken(name.buffer());
             //entries[i].setLabel(name.buffer());
@@ -774,7 +814,7 @@ buildFieldPrimsGroupsMenu(void *data, PRM_Name *entries, int size,
             entries[i].setLabel( name.buffer() );
             if( token.countChar( '.' ) )
             {
-                //cout << "Found vector volume" << endl;
+                //std::cout << "Found vector volume" << std::endl;
                 token.eraseTail( 2 );
                 vectornames.append( token.buffer() );
             }
@@ -873,6 +913,15 @@ const char  *SOP_YAPS::m_start_help                 = "Set simulation start fram
     const char  *SOP_YAPS::m_invertcollider_help      = "Invert collision field values. For SDF invert sign, for density or metaball fields use the complement of the density value,";
     const char  *SOP_YAPS::m_accuratecollider_help    = "Sample collision geometry at subsamples. More accurate collision, useful for fast moving collision objects. Only polygons can be interpolated correctly.";
 // Fields tab
+    const char  *SOP_YAPS::m_enablefield_help      = "Use this field in the simulation";
+    const char  *SOP_YAPS::m_fielduseinput_help    = "Field geo use third input from the node";
+    const char  *SOP_YAPS::m_fieldsoppath_help     = "field geo SOP path, in case it is not using third input.";
+    const char  *SOP_YAPS::m_fieldtype_help       = "Field type. Depending on the nature of the field geometry, different methods are used.";
+    const char  *SOP_YAPS::m_fieldbehaviour_help  = "Field behaviour, how this field affects the simulation";
+    const char  *SOP_YAPS::m_fieldgrp_help        = "Use a group of primitives rather than the whole geometry.";
+    const char  *SOP_YAPS::m_scalefield_help        = "Scale field effect";
+    const char  *SOP_YAPS::m_invertfield_help        = "Invert field effect";
+    const char  *SOP_YAPS::m_accuratefield_help        = "Invert field effect";
 // Simulation tab
     const char  *SOP_YAPS::m_gravity_help               = "Simulation world gravity acceleration";
     const char  *SOP_YAPS::m_useground_help             = "Enable generic ground collider";
@@ -957,11 +1006,13 @@ PRM_Conditional     SOP_YAPS::m_enablecollider_disable("{ enablecollider_# == 0 
 PRM_Conditional     SOP_YAPS::m_collidersoppath_disable("{ enablecollider_# == 0 } { collideruseinput_# == 1 }");
 PRM_Conditional     SOP_YAPS::m_collisionbounce_disable("{ enablecollider_# == 0 } { collisionbehaviour_# != 3 }");
 PRM_Conditional     SOP_YAPS::m_invertcollider_disable("{ enablecollider_# == 0 } { collisiontype_# > 2 }");
+PRM_Conditional     SOP_YAPS::m_enablefield_disable("{ enablefield_# == 0 }");
+PRM_Conditional     SOP_YAPS::m_fieldsoppath_disable("{ enablefield_# == 0 } { fielduseinput_# == 1 }");
+PRM_Conditional     SOP_YAPS::m_invertfield_disable("{ enablefield_# == 0 } { fieldtype_# > 2 }");
 
 //
 // Parameters spare data
 //
-#if UT_MAJOR_VERSION_INT >= 13
 PRM_SpareData 
 SOP_YAPS::previewColorRampSpare(PRM_SpareArgs()
         << PRM_SpareToken("rampshowcontrolsdefault", "0")
@@ -969,14 +1020,6 @@ SOP_YAPS::previewColorRampSpare(PRM_SpareArgs()
             "1c ( 0 0 1 ) 1interp ( linear ) "
             "2pos ( 1 ) 2c ( 1 1 1 ) 2interp "
             "( linear )"));
-#else
-PRM_SpareData 
-SOP_YAPS::previewColorRampSpare("rampshowcontrolsdefault", "0",
-        "rampcolordefault", 
-        //"1pos ( 0 ) 1c ( 0 0 1 ) 1interp ( linear ) 2pos ( 1 ) 2c ( 1 1 1 ) 2interp ( linear )", 
-        0);
-
-#endif
 
 //
 // Parameters definitions
@@ -1012,7 +1055,7 @@ PRM_Template
 SOP_YAPS::m_collider_parms[] = 
 {
     PRM_Template(PRM_TOGGLE, 1, &m_colliders_names[1], PRMoneDefaults, 0, 0, 0, 0, 1, m_enablecollider_help, 0), // Enable collider
-    PRM_Template(PRM_TOGGLE_E, 1, &m_colliders_names[2], PRMoneDefaults, 0, 0, 0, 0, 1, m_collideruseinput_help, &m_enablecollider_disable), // Use second input for emission
+    PRM_Template(PRM_TOGGLE_E, 1, &m_colliders_names[2], PRMoneDefaults, 0, 0, 0, 0, 1, m_collideruseinput_help, &m_enablecollider_disable), // Use second input for collision
     PRM_Template(PRM_STRING_OPREF, PRM_TYPE_DYNAMIC_PATH, 1, &m_colliders_names[3], PRMzeroDefaults, 0, 0, 0, &PRM_SpareData::sopPath, 1, m_collidersoppath_help, &m_collidersoppath_disable), // Collider SOP
     PRM_Template(PRM_INT_E, 1, &m_colliders_names[4], PRMzeroDefaults, &m_collisiontype_menu, 0, 0, 0, 1, m_collisiontype_help, &m_enablecollider_disable), // Collision type
     PRM_Template(PRM_ORD_E, 1, &m_colliders_names[5], PRMthreeDefaults, &m_collisionbehaviour_menu, 0, 0, 0, 1, m_collisionbehaviour_help, &m_enablecollider_disable), // Collision Behaviour
@@ -1030,7 +1073,26 @@ SOP_YAPS::m_collider_parms[] =
     PRM_Template()
 };
 
+// Field
+PRM_Template 
+SOP_YAPS::m_field_parms[] = 
+{
+    PRM_Template(PRM_TOGGLE, 1, &m_fields_names[1], PRMoneDefaults, 0, 0, 0, 0, 1, m_enablefield_help, 0), // Enable field
+    PRM_Template(PRM_TOGGLE_E, 1, &m_fields_names[2], PRMoneDefaults, 0, 0, 0, 0, 1, m_fielduseinput_help, &m_enablefield_disable), // Use third input for field
+    PRM_Template(PRM_STRING_OPREF, PRM_TYPE_DYNAMIC_PATH, 1, &m_fields_names[3], PRMzeroDefaults, 0, 0, 0, &PRM_SpareData::sopPath, 1, m_fieldsoppath_help, &m_fieldsoppath_disable), // Field SOP
+    PRM_Template(PRM_INT_E, 1, &m_fields_names[4], PRMzeroDefaults, &m_fieldtype_menu, 0, 0, 0, 1, m_fieldtype_help, &m_enablefield_disable), // Field type
+    PRM_Template(PRM_ORD_E, 1, &m_fields_names[5], PRMzeroDefaults, &m_fieldbehaviour_menu, 0, 0, 0, 1, m_fieldbehaviour_help, &m_enablefield_disable), // Field Behaviour
+    PRM_Template(PRM_STRING, 1, &m_fields_names[6], PRMzeroDefaults, &m_fieldgrp_menu , 0, 0, 0, 1, m_fieldgrp_help, &m_enablefield_disable), // Field Group
+    PRM_Template(PRM_FLT, 1, &m_fields_names[7],  PRMoneDefaults, 0, &PRMrolloffRange, 0, 0, 1, m_scalefield_help, &m_enablefield_disable), // Field scale
+    PRM_Template(PRM_TOGGLE_E, 1, &m_fields_names[8], PRMzeroDefaults, 0, 0, 0, 0, 1, m_invertfield_help, &m_enablefield_disable), // Invert field
+    PRM_Template(PRM_TOGGLE_E, 1, &m_fields_names[9], PRMzeroDefaults, 0, 0, 0, 0, 1, m_accuratefield_help, &m_enablefield_disable), // Accurate field
+
+    PRM_Template()
+};
+
+//
 // Main UI
+//
 PRM_Template
 SOP_YAPS::myTemplateList[] = {
     // Top layer
@@ -1044,6 +1106,7 @@ SOP_YAPS::myTemplateList[] = {
     // Colliders parameters
         PRM_Template(PRM_MULTITYPE_SWITCHER, m_collider_parms, 1.0,  &m_colliders_names[0], PRMoneDefaults, &PRMfrequency10Range), // Collider multiparm
     // Fields parameters
+        PRM_Template(PRM_MULTITYPE_SWITCHER, m_field_parms, 1.0,  &m_fields_names[0], PRMoneDefaults, &PRMfrequency10Range), // Field multiparm
     // Simulation parameters
         PRM_Template(PRM_DIRECTION,     3, &m_simulation_names[0], &m_simulation_defaults[0], 0, 0, 0, 0, 1, m_gravity_help, 0), // Gravity
         PRM_Template(PRM_TOGGLE_E,      1, &m_simulation_names[1], PRMzeroDefaults, 0, 0, 0, 0, 1, m_useground_help, 0), // Use Ground
@@ -1217,8 +1280,8 @@ SOP_YAPS::SOP_YAPS(OP_Network *net, const char *name, OP_Operator *op)
     resetSystemParms.setCapacity(resetSystemParmsN);
     resetVisualizationParms.setCapacity(resetVisualizationParmsN);
 #else
-    resetSystemParms.resize(resetSystemParmsN);
-    resetVisualizationParms.resize(resetVisualizationParmsN);
+    resetSystemParms.setCapacity(resetSystemParmsN);
+    resetVisualizationParms.setCapacity(resetVisualizationParmsN);
 #endif
 
     // Init ramps
@@ -1338,7 +1401,7 @@ SOP_YAPS::birthParticle(const uint emitterIndex, const double sampleTime, const 
     UT_Vector3          particlev(0.0, 0.0, 0.0);
 
 //#ifdef DEBUG
-    //cout << "Birth particle ..." << endl;
+    //std::cout << "Birth particle ..." << std::endl;
 //#endif
     // Check current number od particles is less than maximum, otherwise leave this function
     if ((gdp->getNumPoints() < m_maxparticles_prm) || (m_maxparticles_prm == 0))
@@ -1446,7 +1509,7 @@ bool
 SOP_YAPS::emit (const double sampleTime)
 {
     if(m_debug_prm > 2)
-        cout << "\t- Emit particles ..." << endl;
+        std::cout << "\t- Emit particles ..." << std::endl;
     if( m_outputprofile_prm )
         m_timer.addTiming( "Emit particles" );
 
@@ -1482,7 +1545,7 @@ SOP_YAPS::emit (const double sampleTime)
         }
         if(m_debug_prm > 2)
         {
-            cout << "\t\t- Emitter " << i << " emits " << birthamount << " particles" << endl;
+            std::cout << "\t\t- Emitter " << i << " emits " << birthamount << " particles" << std::endl;
         }
         for (int pIt = 0; pIt < birthamount; pIt++)
         {
@@ -1506,7 +1569,7 @@ SOP_YAPS::shouldMultiThread()
 void
 SOP_YAPS::processParticlesSingleThread()
 {
-    //cout << "Using single thread" << endl;
+    //std::cout << "Using single thread" << std::endl;
     for (GA_Iterator it(m_particles_range); !it.atEnd(); ++it)
     {
         GA_Offset ptOffset = it.getOffset();
@@ -1524,9 +1587,9 @@ SOP_YAPS::processParticlesPartial(const UT_JobInfo &info)
 #ifdef DEBUG
     /*
      *info.lock();
-     *    cout << "Job: " << info.job() << endl;
+     *    std::cout << "Job: " << info.job() << std::endl;
      *    GA_Range jobRange = m_particles_splitrange->getJobElementRange(info);
-     *    cout << "\tStart point:" << jobRange.begin().getIndex() << ", end: " <<  jobRange.end().getIndex() << endl;
+     *    std::cout << "\tStart point:" << jobRange.begin().getIndex() << ", end: " <<  jobRange.end().getIndex() << std::endl;
      *info.unlock();
      */
 #endif
@@ -1568,7 +1631,7 @@ SOP_YAPS::processParticle(const GA_Offset ptOffset, const UT_JobInfo *info)
     if( m_outputprofile_prm )
         m_timer.stopTimer( "Update particles" );
     //if((properties.state & BIRTH) == BIRTH)
-    //cout << "Particle " << i << " is just born" << endl;
+    //std::cout << "Particle " << i << " is just born" << std::endl;
 
     //
     // Update forces and velocities from fields. Apply drag
@@ -1679,7 +1742,7 @@ SOP_YAPS::timeStep(double sampleTime)
     //
     if(m_debug_prm > 2)
     {
-        cout << "\t- Process particles ..." << endl;
+        std::cout << "\t- Process particles ..." << std::endl;
     }
     // Init ranges:
     m_particles_range = gdp->getPointRange();
@@ -1696,7 +1759,7 @@ SOP_YAPS::timeStep(double sampleTime)
         m_timer.resumeTimer( "Update particles" );
     if(m_debug_prm > 2)
     {
-        cout << "\t- Kill particles ..." << endl;
+        std::cout << "\t- Kill particles ..." << std::endl;
     }
     gdp->destroyPointOffsets(GA_Range(*m_pDeadParticles_grp));
     if( m_outputprofile_prm )
@@ -1755,7 +1818,7 @@ bool
 SOP_YAPS::initSystem(OP_Context &context)
 {
 //#ifdef DEBUG
-    //cout << "Init particle system ..." << endl;
+    //std::cout << "Init particle system ..." << std::endl;
 //#endif
     if(m_outputprofile_prm)
         m_timer.reset("Reset system");
@@ -1908,20 +1971,23 @@ SOP_YAPS::initSystem(OP_Context &context)
             return false;
 
     // TODO: add fields
+    if(m_reset)
+        if(!addFields( context ))
+            return false;
 
     // Show outliner
     if (m_reset && m_outputoutliner_prm)
     {
         m_outliner.hardenIfNeeded();
-        cout << m_outliner.buffer() << endl << endl;
+        std::cout << m_outliner.buffer() << std::endl << std::endl;
     }
 
     if(m_outputprofile_prm)
     {
         UT_String results;
         m_timer.getResultsAsString(results);
-        cout << endl << "Simulation profile:" << endl;
-        cout << results.nonNullBuffer() << endl << endl;
+        std::cout << std::endl << "Simulation profile:" << std::endl;
+        std::cout << results.nonNullBuffer() << std::endl << std::endl;
     }
 
 
@@ -2013,10 +2079,10 @@ SOP_YAPS::cookMySop(OP_Context &context)
         // Output simulation main settings
         if (m_debug_prm > 0 && m_nowframe == m_start_prm)
         {
-            cout << endl << "################################################################" << endl;
+            std::cout << std::endl << "################################################################" << std::endl;
             UT_String path;
             this->getFullPath(path); 
-            cout << "Start simulation for " << path << endl;
+            std::cout << "Start simulation for " << path << std::endl;
         }
         m_lastCookTime = chman->getTime(m_start_prm);
         if (!initSystem(context))
@@ -2039,8 +2105,8 @@ SOP_YAPS::cookMySop(OP_Context &context)
         {
             if(m_debug_prm > 1)
             {
-                cout << "Start simulation step at frame/time: " << chman->getFrame(m_lastCookTime) 
-                    << "/" << m_lastCookTime << endl;
+                std::cout << "Start simulation step at frame/time: " << chman->getFrame(m_lastCookTime) 
+                    << "/" << m_lastCookTime << std::endl;
             }
             // Progress and cooking interruption
             UT_AutoInterrupt        progress("Solving particles ...", pBoss);
@@ -2069,7 +2135,7 @@ SOP_YAPS::cookMySop(OP_Context &context)
 
                 if(m_debug_prm > 2)
                 {
-                    cout << "\tSolve substep " << sample << " at time: " << m_lastCookTime << endl;
+                    std::cout << "\tSolve substep " << sample << " at time: " << m_lastCookTime << std::endl;
                 }
                 // Update current contexts
                 context.setTime(m_lastCookTime);
@@ -2119,9 +2185,9 @@ SOP_YAPS::cookMySop(OP_Context &context)
             {
                 UT_String results;
                 m_timer.getResultsAsString(results);
-                cout << endl << "Simulation profile:" << endl;
-                cout << results.nonNullBuffer() << endl << endl;
-                cout << "Memory usage: " << gdp->getMemoryUsage(true) << endl;
+                std::cout << std::endl << "Simulation profile:" << std::endl;
+                std::cout << results.nonNullBuffer() << std::endl << std::endl;
+                std::cout << "Memory usage: " << gdp->getMemoryUsage(true) << std::endl;
             }
             if(progress.wasInterrupted())
                 break;
@@ -2169,7 +2235,7 @@ OP_ERROR
 SOP_YAPS::cookMyGuide2(OP_Context &context)
 {
 //#ifdef DEBUG
-    //cout << "Init cook guide 2 ..." << endl;
+    //std::cout << "Init cook guide 2 ..." << std::endl;
 //#endif
     //UT_Matrix4 xform;
     // Init guide geo
@@ -2280,14 +2346,14 @@ SOP_YAPS::updateParametersValues (double now)
 {
     ResetFlags flags;
     // Look for parameters that forces a whole system reset
-    //cout << "Entries in reset parms: " <<  resetSystemParms.entries()<< endl;
+    //std::cout << "Entries in reset parms: " <<  resetSystemParms.entries()<< std::endl;
     for (int i = 0; i < resetSystemParms.entries(); i++)
     {
-        //cout << "Check reset param: " <<  resetSystemParms(i)<< endl;
+        //std::cout << "Check reset param: " <<  resetSystemParms(i)<< std::endl;
         if(isParmDirty(resetSystemParms(i).buffer(), now))
         {
             flags.system = true;
-            //cout << "Parameter forces reset" << endl;
+            //std::cout << "Parameter forces reset" << std::endl;
             //break;
         }
     }
@@ -2304,23 +2370,23 @@ SOP_YAPS::updateParametersValues (double now)
         m_start_prm        = evalInt("start", 0, 0);
     // Emitter
         m_nemitters_prm  = evalInt("emitters", 0, 0);
-        m_enableemitter_prm.clear(); m_enableemitter_prm.resize(m_nemitters_prm);
-        m_emituseinput_prm.clear(); m_emituseinput_prm.resize(m_nemitters_prm);
-        m_emittype_prm.clear(); m_emittype_prm.resize(m_nemitters_prm);
-        m_birth_prm.clear(); m_birth_prm.resize(m_nemitters_prm);
-        m_emitrandom_prm.clear(); m_emitrandom_prm.resize(m_nemitters_prm);
-        m_emitattr_prm.clear(); m_emitattr_prm.resize(m_nemitters_prm);
-        m_life_prm.clear(); m_life_prm.resize(m_nemitters_prm);
-        m_lifevar_prm.clear(); m_lifevar_prm.resize(m_nemitters_prm);
-        m_inheritvel_prm.clear(); m_inheritvel_prm.resize(m_nemitters_prm);
-        m_bounciness_prm.clear(); m_bounciness_prm.resize(m_nemitters_prm);
-        m_friction_prm.clear(); m_friction_prm.resize(m_nemitters_prm);
-        m_vel_prm.clear(); m_vel_prm.resize(m_nemitters_prm);
-        m_var_prm.clear(); m_var_prm.resize(m_nemitters_prm);
-        m_emitsoppath_prm.clear(); m_emitsoppath_prm.resize(m_nemitters_prm);
-        m_inheritattribs_prm.clear(); m_inheritattribs_prm.resize(m_nemitters_prm);
-        m_inheritgroups_prm.clear(); m_inheritgroups_prm.resize(m_nemitters_prm);
-        m_accurateemit_prm.clear(); m_accurateemit_prm.resize(m_nemitters_prm);
+        m_enableemitter_prm.clear(); m_enableemitter_prm.bumpSize(m_nemitters_prm);
+        m_emituseinput_prm.clear(); m_emituseinput_prm.bumpSize(m_nemitters_prm);
+        m_emittype_prm.clear(); m_emittype_prm.bumpSize(m_nemitters_prm);
+        m_birth_prm.clear(); m_birth_prm.bumpSize(m_nemitters_prm);
+        m_emitrandom_prm.clear(); m_emitrandom_prm.bumpSize(m_nemitters_prm);
+        m_life_prm.clear(); m_life_prm.bumpSize(m_nemitters_prm);
+        m_lifevar_prm.clear(); m_lifevar_prm.bumpSize(m_nemitters_prm);
+        m_inheritvel_prm.clear(); m_inheritvel_prm.bumpSize(m_nemitters_prm);
+        m_bounciness_prm.clear(); m_bounciness_prm.bumpSize(m_nemitters_prm);
+        m_friction_prm.clear(); m_friction_prm.bumpSize(m_nemitters_prm);
+        m_vel_prm.clear(); m_vel_prm.bumpSize(m_nemitters_prm);
+        m_var_prm.clear(); m_var_prm.bumpSize(m_nemitters_prm);
+        m_emitsoppath_prm.clear(); m_emitsoppath_prm.bumpSize(m_nemitters_prm);
+        m_emitattr_prm.clear(); m_emitattr_prm.bumpSize(m_nemitters_prm);
+        m_inheritattribs_prm.clear(); m_inheritattribs_prm.bumpSize(m_nemitters_prm);
+        m_inheritgroups_prm.clear(); m_inheritgroups_prm.bumpSize(m_nemitters_prm);
+        m_accurateemit_prm.clear(); m_accurateemit_prm.bumpSize(m_nemitters_prm);
         for(int i = 1; i <= m_nemitters_prm; i++)
         {
             m_enableemitter_prm.insert(evalIntInst("enableemitter_#", &i, 0, now), i-1);
@@ -2352,21 +2418,21 @@ SOP_YAPS::updateParametersValues (double now)
 
     // Colliders
         m_ncolliders_prm  = evalInt("colliders", 0, 0);
-        m_enablecollider_prm.clear(); m_enablecollider_prm.resize(m_ncolliders_prm);
-        m_collideruseinput_prm.clear(); m_collideruseinput_prm.resize(m_ncolliders_prm);
-        m_collisiontype_prm.clear(); m_collisiontype_prm.resize(m_ncolliders_prm);
-        m_collisionbehaviour_prm.clear(); m_collisionbehaviour_prm.resize(m_ncolliders_prm);
-        m_collidersoppath_prm.clear(); m_collidersoppath_prm.resize(m_ncolliders_prm);
-        m_collisiongrp_prm.clear(); m_collisiongrp_prm.resize(m_ncolliders_prm);
-        m_collisionvelgrp_prm.clear(); m_collisionvelgrp_prm.resize(m_ncolliders_prm);
-        m_collisionthreshold_prm.clear(); m_collisionthreshold_prm.resize(m_ncolliders_prm);
-        m_collisionoffset_prm.clear(); m_collisionoffset_prm.resize(m_ncolliders_prm);
-        m_collisionroughness_prm.clear(); m_collisionroughness_prm.resize(m_ncolliders_prm);
-        m_collisionbounciness_prm.clear(); m_collisionbounciness_prm.resize(m_ncolliders_prm);
-        m_collisionfriction_prm.clear(); m_collisionfriction_prm.resize(m_ncolliders_prm);
-        m_scalecolvel_prm.clear(); m_scalecolvel_prm.resize(m_ncolliders_prm);
-        m_invertcollider_prm.clear(); m_invertcollider_prm.resize(m_ncolliders_prm);
-        m_accuratecollider_prm.clear(); m_accuratecollider_prm.resize(m_ncolliders_prm);
+        m_enablecollider_prm.clear(); m_enablecollider_prm.bumpSize(m_ncolliders_prm);
+        m_collideruseinput_prm.clear(); m_collideruseinput_prm.bumpSize(m_ncolliders_prm);
+        m_collisiontype_prm.clear(); m_collisiontype_prm.bumpSize(m_ncolliders_prm);
+        m_collisionbehaviour_prm.clear(); m_collisionbehaviour_prm.bumpSize(m_ncolliders_prm);
+        m_collidersoppath_prm.clear(); m_collidersoppath_prm.bumpSize(m_ncolliders_prm);
+        m_collisiongrp_prm.clear(); m_collisiongrp_prm.bumpSize(m_ncolliders_prm);
+        m_collisionvelgrp_prm.clear(); m_collisionvelgrp_prm.bumpSize(m_ncolliders_prm);
+        m_collisionthreshold_prm.clear(); m_collisionthreshold_prm.bumpSize(m_ncolliders_prm);
+        m_collisionoffset_prm.clear(); m_collisionoffset_prm.bumpSize(m_ncolliders_prm);
+        m_collisionroughness_prm.clear(); m_collisionroughness_prm.bumpSize(m_ncolliders_prm);
+        m_collisionbounciness_prm.clear(); m_collisionbounciness_prm.bumpSize(m_ncolliders_prm);
+        m_collisionfriction_prm.clear(); m_collisionfriction_prm.bumpSize(m_ncolliders_prm);
+        m_scalecolvel_prm.clear(); m_scalecolvel_prm.bumpSize(m_ncolliders_prm);
+        m_invertcollider_prm.clear(); m_invertcollider_prm.bumpSize(m_ncolliders_prm);
+        m_accuratecollider_prm.clear(); m_accuratecollider_prm.bumpSize(m_ncolliders_prm);
         for(int i = 1; i <= m_ncolliders_prm; i++)
         {
             m_enablecollider_prm.insert(evalIntInst("enablecollider_#", &i, 0, now), i-1);
@@ -2386,6 +2452,30 @@ SOP_YAPS::updateParametersValues (double now)
             m_accuratecollider_prm.insert(evalIntInst("accuratecollider_#", &i, 0, 0), i-1);
         }
     // Fields
+        m_nfields_prm  = evalInt("fields", 0, 0);
+        m_enablefield_prm.clear(); m_enablefield_prm.setCapacity(m_nfields_prm);
+        m_fielduseinput_prm.clear(); m_fielduseinput_prm.setCapacity(m_nfields_prm);
+        m_fieldtype_prm.clear(); m_fieldtype_prm.setCapacity(m_nfields_prm);
+        m_fieldbehaviour_prm.clear(); m_fieldbehaviour_prm.setCapacity(m_nfields_prm);
+        m_fieldsoppath_prm.clear(); m_fieldsoppath_prm.setCapacity(m_nfields_prm);
+        m_fieldgrp_prm.clear(); m_fieldgrp_prm.setCapacity(m_nfields_prm);
+        m_scalefield_prm.clear(); m_scalefield_prm.setCapacity(m_nfields_prm);
+        m_invertfield_prm.clear(); m_invertfield_prm.setCapacity(m_nfields_prm);
+        m_accuratefield_prm.clear(); m_accuratefield_prm.setCapacity(m_nfields_prm);
+        for(int i = 1; i <= m_nfields_prm; i++)
+        {
+            m_enablefield_prm.insert(evalIntInst("enablefield_#", &i, 0, now), i-1);
+            m_fielduseinput_prm.insert(evalIntInst("fielduseinput_#", &i, 0, 0), i-1);
+            //multi_parm_string_val = m_fieldsoppath_prm(i-1).buffer();
+            //evalStringInst("fieldsoppath_#", &i, m_fieldsoppath_prm(i-1) , 0, 0);
+            //multi_parm_string_val = m_fieldgrp_prm(i-1).buffer();
+            //evalStringInst("fieldgrp_#", &i, m_fieldgrp_prm(i-1) , 0, 0);
+            m_fieldtype_prm.insert(evalIntInst("fieldtype_#", &i, 0, 0), i-1);
+            m_fieldbehaviour_prm.insert(evalIntInst("fieldbehaviour_#", &i, 0, 0), i-1);
+            m_scalefield_prm.insert(evalFloatInst("scalefield_#", &i, 0, now), i-1);
+            m_invertfield_prm.insert(evalIntInst("invertfield_#", &i, 0, 0), i-1);
+            m_accuratefield_prm.insert(evalIntInst("accuratefield_#", &i, 0, 0), i-1);
+        }
     // Simulation
         m_gravity_prm[0]       = evalFloat("gravity", 0, now);
         m_gravity_prm[1]       = evalFloat("gravity", 1, now);
@@ -2536,7 +2626,7 @@ SOP_YAPS::updateParticleAttributes (const ParticleProperties &properties,
     {
         //if((properties.state & BIRTH) == BIRTH)
         //{
-            //cout << "Particle is just born" << endl;
+            //std::cout << "Particle is just born" << std::endl;
             //m_born_h.set(ptOffset, 1);
         //}
         //else
@@ -2631,7 +2721,7 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
     // X
     if(m_domainnegx_prm && inDomainPos(0) < -(m_domainsize_prm[0] * 0.5))
     {
-        //cout << "X col" << endl;
+        //std::cout << "X col" << std::endl;
         colN = UT_Vector3(1, 0, 0) * m_domainOnlyRotXform;
         switch (m_domainbehaviour_prm)
         {
@@ -2660,7 +2750,7 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
     }
     if(m_domainx_prm && inDomainPos(0) > (m_domainsize_prm[0] * 0.5))
     {
-        //cout << "-X col" << endl;
+        //std::cout << "-X col" << std::endl;
         colN = UT_Vector3(-1, 0, 0) * m_domainOnlyRotXform;
         switch (m_domainbehaviour_prm)
         {
@@ -2690,7 +2780,7 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
     // Y
     if(m_domainnegy_prm && inDomainPos(1) < -(m_domainsize_prm[1] * 0.5))
     {
-        //cout << "Y col" << endl;
+        //std::cout << "Y col" << std::endl;
         colN = UT_Vector3(0, 1, 0) * m_domainOnlyRotXform;
         switch (m_domainbehaviour_prm)
         {
@@ -2719,7 +2809,7 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
     }
     if(m_domainy_prm && inDomainPos(1) > (m_domainsize_prm[1] * 0.5))
     {
-        //cout << "-Y col" << endl;
+        //std::cout << "-Y col" << std::endl;
         colN = UT_Vector3(0, -1, 0) * m_domainOnlyRotXform;
         switch (m_domainbehaviour_prm)
         {
@@ -2749,7 +2839,7 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
     // Z
     if(m_domainnegz_prm && inDomainPos(2) < -(m_domainsize_prm[2] * 0.5))
     {
-        //cout << "Z col" << endl;
+        //std::cout << "Z col" << std::endl;
         colN = UT_Vector3(0, 0, 1) * m_domainOnlyRotXform;
         switch (m_domainbehaviour_prm)
         {
@@ -2778,7 +2868,7 @@ SOP_YAPS::solveDomainCollision (ParticleProperties &properties)
     }
     if(m_domainz_prm && inDomainPos(2) > (m_domainsize_prm[2] * 0.5))
     {
-        //cout << "-Z col" << endl;
+        //std::cout << "-Z col" << std::endl;
         colN = UT_Vector3(0, 0, -1) * m_domainOnlyRotXform;
         switch (m_domainbehaviour_prm)
         {
@@ -2837,7 +2927,7 @@ SOP_YAPS::addEmitters(OP_Context &context)
 {
     UT_String msg, err;
     if(m_debug_prm > 1)
-        cout << "Adding emitters ..." << endl;
+        std::cout << "Adding emitters ..." << std::endl;
     // Clear emitters list
     if( !m_emitters.isEmpty( ) )
     {
@@ -2845,9 +2935,9 @@ SOP_YAPS::addEmitters(OP_Context &context)
             delete m_emitters(i);
     }
     m_emitters.clear();
-    m_emitters.resize(m_nemitters_prm);
+    m_emitters.setCapacity(m_nemitters_prm);
     m_emittersgrps.clear();
-    m_emittersgrps.resize(m_nemitters_prm);
+    m_emittersgrps.setCapacity(m_nemitters_prm);
     // Outliner
     UT_String buf;
     m_outliner += "\n- Emitters:\n";
@@ -2960,7 +3050,7 @@ SOP_YAPS::addEmitters(OP_Context &context)
         {
             UT_String path;
             emitter->sopnode->getFullPath(path);
-            cout << "\tAdding emitter " << i << ", from " << path << endl;
+            std::cout << "\tAdding emitter " << i << ", from " << path << std::endl;
         }
         // Outliner
         buf.sprintf("%*c- %d:\n", 2, ' ', i);
@@ -2979,7 +3069,8 @@ SOP_YAPS::addEmitters(OP_Context &context)
             GA_ROAttributeRef emitattr_r =  emitter->gdp->findPointAttribute(m_emitattr_prm(i).buffer());
             if(emitattr_r.isValid() && emitattr_r.getTupleSize() == 1)
             {
-                buf.sprintf("%*cEmit from attribute: %s\n", 4, ' ', emitattr_r.getAttribute()->getName());
+                //buf.sprintf("%*cEmit from attribute: %s\n", 4, ' ', emitattr_r.getAttribute()->getName());
+                buf.sprintf("%*cEmit from attribute: %s\n", 4, ' ', emitattr_r.getAttribute()->getName().buffer());
             }
             else
                 buf.sprintf("%*cEmit attribute %s not found or invalid\n", 4, ' ', m_emitattr_prm(i).buffer());
@@ -2997,7 +3088,7 @@ bool
 SOP_YAPS::updateEmitters( const uint sample, const OP_Context &start, const OP_Context *start_cur )
 {
     if(m_debug_prm > 1)
-        cout << "\t- Updating emitters ..." << endl;
+        std::cout << "\t- Updating emitters ..." << std::endl;
     if( m_outputprofile_prm )
         m_timer.addTiming("Update emitters");
 
@@ -3071,7 +3162,7 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
     int indent = 4; // This is temporary
 
     if( m_debug_prm > 2 && emitterGdp )
-        cout << "\t\t- Update emitter " << index << endl;
+        std::cout << "\t\t- Update emitter " << index << std::endl;
 
     if(emitterGdp != 0)
         m_emitters(index)->gdp = emitterGdp;
@@ -3107,7 +3198,7 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                 {
                     ref = gdp->addPointAttrib(atr);
                     if(m_debug_prm > 2)
-                        cout << "\t\t\t- Adding inherited attribute " << atr->getName() << endl;
+                        std::cout << "\t\t\t- Adding inherited attribute " << atr->getName() << std::endl;
                     buf += atr->getName();
                     buf += " ";
                     // Bind handlers for well known attributes
@@ -3268,7 +3359,7 @@ SOP_YAPS::updateEmitter (const uint index, const OP_Context &start, const OP_Con
     err.sprintf("Emitter %d", index);
 
     if(m_debug_prm > 2)
-        cout << "\t\t- Update emitter " << index << endl;
+        std::cout << "\t\t- Update emitter " << index << std::endl;
     
     Emitter *emitter = m_emitters( index );
 
@@ -3292,7 +3383,7 @@ SOP_YAPS::updateEmitter (const uint index, const OP_Context &start, const OP_Con
     if( emitter->is_time_dependent  && ( sample == 0 || emitter->accurateEmission  ) )
     {
         if( m_debug_prm > 2 )
-            cout << "\t\t\t- Update emitter geometry" << endl;
+            std::cout << "\t\t\t- Update emitter geometry" << std::endl;
         // Lock emitter handlers and get gdp.
         // This hasn't had an mpact in case emitter is not time dependent. Cooked
         // geo will be just the same and nde won't be recooked.
@@ -3356,7 +3447,7 @@ SOP_YAPS::releaseEmitters ( const unsigned sample, const bool force )
         // Don't release non time dependant emitter
         if( !m_emitters( i )->is_time_dependent && !force )
             continue;
-        //cout << "Release Emitter " << i << endl;
+        //std::cout << "Release Emitter " << i << std::endl;
         if( m_emitters( i )->gdp_hnd.isValid( ) )
         {
             if( m_emitters( i )->gdp_hnd.getPreserveRequest() )
@@ -3604,7 +3695,7 @@ SOP_YAPS::addColliders (OP_Context &context)
 {
     UT_String msg, err;
     if(m_debug_prm > 1)
-        cout << "Adding colliders ..." << endl;
+        std::cout << "Adding colliders ..." << std::endl;
     // Clear colliders list
     if( !m_colliders.isEmpty( ) )
     {
@@ -3612,7 +3703,7 @@ SOP_YAPS::addColliders (OP_Context &context)
             delete m_colliders(i);
     }
     m_colliders.clear();
-    m_colliders.resize(m_ncolliders_prm);
+    m_colliders.setCapacity(m_ncolliders_prm);
     // Outliner
     UT_String buf;
     m_outliner += "\n- Colliders:\n";
@@ -3711,7 +3802,7 @@ SOP_YAPS::addColliders (OP_Context &context)
         {
             UT_String path;
             sopnode->getFullPath(path);
-            cout << "\tAdding collider " << i << ", from " << path << endl;
+            std::cout << "\tAdding collider " << i << ", from " << path << std::endl;
         }
         // Outliner
         buf.sprintf("%*c- %d:\n", 2, ' ', i);
@@ -3735,7 +3826,7 @@ SOP_YAPS::updateColliders (const OP_Context &start, const OP_Context &end,
 {
     UT_String err;
     if(m_debug_prm > 1)
-        cout << "\t- Updating colliders ..." << endl;
+        std::cout << "\t- Updating colliders ..." << std::endl;
     if( m_outputprofile_prm )
         m_timer.addTiming("Update colliders");
     for(int i = 0; i < m_colliders.entries(); i++)
@@ -3770,7 +3861,7 @@ bool
 SOP_YAPS::updateCollider (const uint index, const GU_Detail *colliderGdp)
 {
     if( m_debug_prm > 2 )
-        cout << "\t\t- Update collider " << index << endl;
+        std::cout << "\t\t- Update collider " << index << std::endl;
 
     if( !updateFieldParms( m_colliders( index ), index, true ) )
     {
@@ -3792,7 +3883,7 @@ SOP_YAPS::updateCollider( const uint index, const OP_Context &start, const OP_Co
                 const OP_Context *end_cur, const OP_Context *prev_cur )
 {
     if( m_debug_prm > 2 )
-        cout << "\t\t- Update collider " << index << endl;
+        std::cout << "\t\t- Update collider " << index << std::endl;
 
 
     OP_Context   start_cur_ctx( start ); /// Sample start time context
@@ -3817,13 +3908,13 @@ SOP_YAPS::updateCollider( const uint index, const OP_Context &start, const OP_Co
     if( m_colliders( index )->isTimeDep() && ( sample == 0 || m_colliders( index )->getAccurate( ) ) )
     {
         if( m_debug_prm > 2 )
-            cout << "\t\t\t- Update collider geometry" << endl;
+            std::cout << "\t\t\t- Update collider geometry" << std::endl;
 
         if(m_collideruseinput_prm( index ))
         {
             bool changed;
             useInputSource(COLLIDER, changed, false);
-            //cout << "Has collider changed?: " << changed << endl;
+            //std::cout << "Has collider changed?: " << changed << std::endl;
         }
         else
         {
@@ -3891,13 +3982,181 @@ SOP_YAPS::releaseColliders ( const unsigned sample, const bool force )
 {
     for(int i = 0; i < m_colliders.entries(); i++)
     {
-        //cout << "Release Collider " << i << endl;
+        //std::cout << "Release Collider " << i << std::endl;
         if( !m_colliders( i )->releaseField( sample, force ) )
         {
             addError( SOP_ERR_INVALID_SRC, "" );
             return error();
         }
     }
+    return true;
+}
+
+bool 
+SOP_YAPS::addFields (OP_Context &context)
+{
+    UT_String msg, err;
+    if(m_debug_prm > 1)
+        std::cout << "Adding fields ..." << std::endl;
+    // Clear colliders list
+    if( !m_fields.isEmpty( ) )
+    {
+        for( int i = 0; i < m_fields.entries(); i++ )
+            delete m_fields(i);
+    }
+    m_fields.clear();
+    m_fields.setCapacity(m_nfields_prm);
+    // Outliner
+    UT_String buf;
+    m_outliner += "\n- Fields:\n";
+
+    for (int i = 0; i < m_nfields_prm; i ++)
+    {
+        msg.sprintf("Field %d", i);
+        err = msg;
+        SOP_Node *sopnode = 0;
+        OP_Node *tmp_node;
+        bool enable = false;
+        GU_ConstDetailHandle fieldgdp_hnd;
+
+        // Enable field
+        enable = m_enablefield_prm(i);
+
+        // Get source gdp
+        if(m_fielduseinput_prm(i))
+        {
+            tmp_node = this->getInput(FIELD);
+            sopnode = 0;
+            if(tmp_node)
+            {
+                UT_String path;
+                tmp_node->getFullPath(path);
+                err += " ,field from ";
+                err += path;
+                sopnode = getSOPNode(path);
+
+            }
+            if( !sopnode )
+            {
+                // Init dummy field
+                Field *field = new Field( m_substeps_prm, m_tinc );
+                field->setEnable( false );
+                m_fields.insert(field, i);
+                continue;
+            }
+            bool changed;
+            useInputSource(FIELD, changed, false);
+        }
+        else
+        {
+            sopnode = getSOPNode(m_fieldsoppath_prm(i));
+            if(!sopnode)
+            {
+                // Init dummy field
+                Field *field = new Field( m_substeps_prm, m_tinc );
+                field->setEnable( false );
+                m_fields.insert(field, i);
+                continue;
+            }
+            err += " ,field from ";
+            err += m_fieldsoppath_prm(i);
+            addExtraInput(sopnode, OP_INTEREST_DATA); 
+        }
+
+        fieldgdp_hnd = sopnode->getCookedGeoHandle( context );
+        if( !fieldgdp_hnd.isValid() )
+        {
+            if(m_fielduseinput_prm(i))
+                addError( SOP_ERR_INVALID_SRC, err.buffer() );
+            else
+                addError( SOP_ERR_BADNODE, err.buffer() );
+            return false;
+        }
+
+        // Init field
+        // TODO: Add autodetect field based on volume names
+        Type field_type = Type::FIELD_NOT_SUPPORTED; 
+        switch ( m_fieldbehaviour_prm(i) )
+        {
+            case 0:
+                field_type = Type::FORCE;
+                break;
+            case 1:
+                field_type = Type::ADVECT;
+                break;
+            case 2:
+                field_type = Type::DRAG;
+                break;
+            case 3:
+                field_type = Type::KILL;
+                break;
+            case 4:
+                field_type = Type::TARGET;
+                break;
+        }
+        Field *field = new Field( fieldgdp_hnd, field_type, m_fieldtype_prm(i), 
+                m_fieldgrp_prm(i).buffer(), 0, m_substeps_prm, m_tinc );
+
+        field->setEnable( enable );
+        field->setSOPNode( sopnode );
+        field->setTimeDep( field->getSOPNode()->isTimeDependent( context ) );
+        // insert collider
+        m_fields.insert( field, i );
+        if( !updateFieldParms( field, i, false, true ) )
+        {
+            addError(SOP_ERR_INVALID_SRC, "");
+            return error();
+        }
+
+        if( !field->isValid() )
+        {
+            std::cout << "Invalid source!!!!!" << std::endl;
+            msg.sprintf("Invalid field %d. Is the field geometry not supported?", i);
+            err += "\nAre volumes named correctly? Is field geometry being cooked correctly";
+            addWarning( SOP_ERR_INVALID_SRC, err.buffer() );
+            // Outliner
+            buf.sprintf("%*c- %d:\n", 2, ' ', i);
+            buf += m_fields(i)->fieldOutliner(4);
+            m_outliner += buf;
+            continue;
+        }
+        if(m_debug_prm > 2)
+        {
+            UT_String path;
+            sopnode->getFullPath(path);
+            std::cout << "\tAdding field " << i << ", from " << path << std::endl;
+        }
+        // Outliner
+        buf.sprintf("%*c- %d:\n", 2, ' ', i);
+        buf += m_fields(i)->fieldOutliner(4);
+        m_outliner += buf;
+
+        if( m_fields( i )->isEnable() )
+            if( !updateField( i ) )
+                return false;
+    }
+
+
+    return true;
+}
+
+bool 
+SOP_YAPS::updateField (const uint index, const GU_Detail *fieldGdp)
+{
+    if( m_debug_prm > 2 )
+        std::cout << "\t\t- Update field " << index << std::endl;
+
+    if( !updateFieldParms( m_colliders( index ), index, false ) )
+    {
+        addError(SOP_ERR_INVALID_SRC, "");
+        return error();
+    }
+
+    if( fieldGdp != 0 )
+        m_fields( index )->bind( fieldGdp );
+
+    m_fields( index )->setEnable( m_enablefield_prm( index ) );
+
     return true;
 }
 
@@ -3911,14 +4170,26 @@ SOP_YAPS::updateFieldParms (Field *field, int i, bool iscollider, bool iscreated
         field->setCollisionRoughness( m_collisionroughness_prm(i) );
         field->setCollisionBounciness( m_collisionbounciness_prm(i) );
         field->setCollisionFriction( m_collisionfriction_prm(i) );
-        field->setVectorFieldScale( m_scalecolvel_prm(i) );
+        field->setFieldScale( m_scalecolvel_prm(i) );
         if( iscreated )
         {
-            field->setCollisionBehaviour( m_collisionbehaviour_prm(i) );
+            field->setBehaviour( m_collisionbehaviour_prm(i) );
             field->setInvert( m_invertcollider_prm(i) );
             field->setAccurate( m_accuratecollider_prm(i) );
             field->setTimeIncrement( m_tinc );
         }
+    }
+    else
+    {
+        field->setFieldScale( m_scalefield_prm(i) );
+        if( iscreated )
+        {
+            field->setBehaviour( m_fieldbehaviour_prm(i) );
+            field->setInvert( m_invertfield_prm(i) );
+            field->setAccurate( m_accuratefield_prm(i) );
+            field->setTimeIncrement( m_tinc );
+        }
+
     }
 
     // Update from globals

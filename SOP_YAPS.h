@@ -372,6 +372,8 @@ class SOP_YAPS : public SOP_Node
         static PRM_Template m_emitter_parms[];
         // Colliders
         static PRM_Template m_collider_parms[];
+        // Fields
+        static PRM_Template m_field_parms[];
         //static const int        NUMPARM;                // Number of parameters
         // Names
         static PRM_Name         m_names[];
@@ -424,6 +426,10 @@ class SOP_YAPS : public SOP_Node
         static PRM_ChoiceList   m_prevclrcustomattr_menu ;
         static PRM_ChoiceList   m_prevclrramppresets_menu ;
         static PRM_Item         m_prevclrramppresets_menu_items[];
+        static PRM_ChoiceList   m_fieldtype_menu;
+        static PRM_Item         m_fieldtype_menu_items[];
+        static PRM_ChoiceList   m_fieldbehaviour_menu ;
+        static PRM_Item         m_fieldbehaviour_menu_items[];
         static PRM_ChoiceList   m_fieldgrp_menu ;
         static PRM_ChoiceList   m_fieldvelgrp_menu ;
         // Help
@@ -438,6 +444,11 @@ class SOP_YAPS : public SOP_Node
         static const char       *m_collisionvelgrp_help;
         static const char       *m_collisionthreshold_help, *m_collisionoffset_help;
         static const char       *m_collisionroughness_help, *m_collisionbounciness_help, *m_collisionfriction_help;
+
+        static const char       *m_enablefield_help, *m_fielduseinput_help, *m_fieldsoppath_help;
+        static const char       *m_fieldtype_help, *m_fieldbehaviour_help, *m_fieldgrp_help;
+        static const char       *m_scalefield_help, *m_invertfield_help, *m_accuratefield_help;
+
         static const char       *m_scalecolvel_help, *m_invertcollider_help, *m_accuratecollider_help;
         
         static const char       *m_lifevar_help, *m_inheritvel_help, *m_vel_help, *m_var_help, *m_inheritattribs_help;
@@ -464,6 +475,7 @@ class SOP_YAPS : public SOP_Node
         // Disable
         static PRM_Conditional  m_enableemit_disable, m_emitsoppath_disable, m_emitrandom_disable, m_emittypepoints_disable;
         static PRM_Conditional  m_enablecollider_disable, m_collidersoppath_disable, m_invertcollider_disable;
+        static PRM_Conditional  m_enablefield_disable, m_fieldsoppath_disable, m_invertfield_disable;
         static PRM_Conditional  m_collisionbounce_disable;
         static PRM_Conditional  m_groundsize_disable, m_grounddiv_disable, m_domaindiv_disable;
         static PRM_Conditional  m_enableprevclr_disable, m_prevclrcustomattr_disable, m_prevclrramp_disable;
@@ -483,16 +495,19 @@ class SOP_YAPS : public SOP_Node
         UT_Array<fpreal32>      m_life_prm, m_lifevar_prm, m_inheritvel_prm;
         UT_Array<fpreal32>      m_bounciness_prm, m_friction_prm;
         UT_Array<UT_Vector3>    m_vel_prm, m_var_prm;
-        UT_StringArray          m_emitsoppath_prm, m_emitattr_prm, m_inheritattribs_prm, m_inheritgroups_prm;
+        UT_Array<UT_String>     m_emitsoppath_prm, m_emitattr_prm, m_inheritattribs_prm, m_inheritgroups_prm;
         int                     m_ncolliders_prm;
         UT_Array<int>           m_enablecollider_prm, m_collideruseinput_prm, m_collisiontype_prm;
         UT_Array<int>           m_accuratecollider_prm, m_collisionbehaviour_prm, m_invertcollider_prm;
-        UT_StringArray          m_collidersoppath_prm;
-        UT_StringArray          m_collisiongrp_prm;
-        UT_StringArray          m_collisionvelgrp_prm;
+        UT_Array<UT_String>     m_collidersoppath_prm, m_collisiongrp_prm, m_collisionvelgrp_prm;
         UT_Array<fpreal32>      m_collisionthreshold_prm, m_collisionoffset_prm, m;
         UT_Array<fpreal32>      m_collisionroughness_prm, m_collisionbounciness_prm, m_collisionfriction_prm;
         UT_Array<fpreal32>      m_scalecolvel_prm;
+        int                     m_nfields_prm;
+        UT_Array<int>           m_enablefield_prm, m_fielduseinput_prm, m_fieldtype_prm;
+        UT_Array<int>           m_accuratefield_prm, m_fieldbehaviour_prm, m_invertfield_prm;
+        UT_Array<fpreal32>      m_scalefield_prm;
+        UT_Array<UT_String>     m_fieldsoppath_prm, m_fieldgrp_prm;
         int                     m_debug_prm, m_maxparticles_prm, m_enableguides_prm, m_groundsize_prm;
         int                     m_grounddiv_prm, m_domaindiv_prm, m_useground_prm, m_groundbehaviour_prm;
         int                     m_usedomain_prm, m_domainbehaviour_prm, m_domainx_prm, m_domainnegx_prm;
@@ -813,6 +828,31 @@ class SOP_YAPS : public SOP_Node
                 const uint sample=0, const OP_Context *start_cur=0, 
                 const OP_Context *end_cur=0, const OP_Context *prev_cur=0 );
 
+
+        /**
+            * @brief Add fields to the simulation 
+            *
+            * Go trough all possible fields and initiate data structures.
+            *
+            * @param context to current sample
+            *
+            * @return bool
+         */
+        bool addFields (OP_Context &context);
+
+        /**
+            * @brief Update field data 
+            *
+            * Analise field geometry and update data structures.
+            * This is needed to actually use the field in the simulation.
+            *
+            * @param index index of field to update
+            * @param fieldGdp detail for the field geo. Usually from
+            * inputGeo()
+            *
+            * @return bool
+         */
+        bool updateField (const uint index, const GU_Detail *fieldGdp=0);
 
         /**
             * @brief Release emitters resources for sample

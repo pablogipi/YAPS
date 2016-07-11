@@ -13,7 +13,7 @@
     *
     * Created:	    November 06, 2014 - 11:04 AM
     *
-    * Last Change: December 02, 2015 - 10:45 AM.
+    * Last Change: July 08, 2016 - 18:54 PM.
     *
  */
 
@@ -34,6 +34,7 @@
 
 #include <UT/UT_String.h>
 #include <UT/UT_Thread.h>
+#include <UT/UT_Version.h>
 
 #include <SOP/SOP_Node.h>
 
@@ -49,8 +50,12 @@ Field::getGeoType(const GU_Detail *mygdp, int type_hint)
 {
     if( !mygdp )
         return GeoType::GEO_NOT_SUPPORTED;
-    if( mygdp->getNumPrimitives() == 0 )
+    if( mygdp->getNumPoints() == 0 )
         return GeoType::GEO_NOT_SUPPORTED;
+
+    // Just points is assume to be a point cloud
+    if( mygdp->getNumPrimitives() == 0 )
+        return GeoType::PTC;
 
     const GEO_Primitive *prim = mygdp->getGEOPrimitive(mygdp->primitiveOffset(0));
     if ( !prim )
@@ -124,6 +129,12 @@ Field::getGeoType(const GU_Detail *mygdp, int type_hint)
                 {
                     return GeoType::POLY;
                 }
+                // Has Particles
+                else if ( type == GA_PRIMPART )
+                {
+                    return GeoType::PTC;
+
+                }
 
                 // Unknown
                 else
@@ -168,6 +179,17 @@ Field::getGeoType(const GU_Detail *mygdp, int type_hint)
 
                 break;
             }
+        case 5:
+            {
+                // XXX: is point cloud hint 5????
+                // Point cloud
+                if( mygdp->getNumPrimitives() > 0 && !mygdp->containsPrimitiveType( GA_PrimitiveTypeId(GA_PRIMPART ) ) )
+                    return GeoType::GEO_NOT_SUPPORTED;
+                else
+                    return GeoType::PTC;
+
+                break;
+            }
         default:
             return GeoType::GEO_NOT_SUPPORTED;
 
@@ -183,8 +205,12 @@ Field::guessFieldType( const GU_Detail *mygdp )
 {
     if( !mygdp )
         return Type::FIELD_NOT_SUPPORTED;
-    if( mygdp->getNumPrimitives() == 0 )
+    if( mygdp->getNumPoints() == 0 )
         return Type::FIELD_NOT_SUPPORTED;
+
+    // If there is no prims, we have a point cloud and assume is force field
+    if( mygdp->getNumPrimitives() == 0 )
+        return Type::FORCE;
 
     const GEO_Primitive *prim = mygdp->getGEOPrimitive(mygdp->primitiveOffset(0));
     if ( !prim )
@@ -256,9 +282,9 @@ Field::guessFieldType( const GU_Detail *mygdp )
 
         }
     }
-    else if ( type == GeoType::META )
+    else if ( type == GeoType::META || type == GeoType::PTC)
     {
-        // Metaballs fields by default are considered force fields
+        // Metaballs and point cloud fields by default are considered force fields
         return Type::FORCE;
     }
     else if ( type == GeoType::POLY )
@@ -274,7 +300,7 @@ Field::Field( int substeps, double tinc )
 : m_pgdp( 0 ), m_pgdp_aux1( 0 ), m_pgdp_aux2( 0 ), m_type( Type::FIELD_NOT_SUPPORTED ), 
     m_sopnode( 0 ), m_mean_vol_prim( 0 ), m_hasvel_vols( false ), m_force_field_invert(false), 
     m_mballs_expr( 0 ), m_has_v( false ), m_intersect( 0 ), m_intersect2( 0 ), m_intersect3( 0 ), 
-    m_fieldgrp( 0 ), m_fieldvelgrp( 0 ), m_vector_field_scale( 1 ), m_isvalid( false ), 
+    m_fieldgrp( 0 ), m_fieldvelgrp( 0 ), m_field_scale( 1 ), m_isvalid( false ), 
     m_isTimeDep( false ), m_is_aux_same_topo( false ), 
     m_pgdp_hnd( GU_ConstDetailHandle() ), m_pgdp_aux1_hnd( GU_ConstDetailHandle() ), 
     m_pgdp_aux2_hnd( GU_ConstDetailHandle() ), m_tinc( tinc ), m_substeps( substeps )
@@ -290,7 +316,7 @@ Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
 : m_pgdp( 0 ), m_pgdp_aux1( 0 ), m_pgdp_aux2( 0 ), m_type(field_type), m_sopnode( 0 ),
     m_mean_vol_prim( 0 ), m_hasvel_vols(false), m_force_field_invert(false), 
     m_mballs_expr( 0 ), m_has_v( false ), m_intersect( 0 ), m_intersect2( 0 ), m_intersect3( 0 ), 
-    m_fieldgrp( 0 ), m_fieldvelgrp( 0 ), m_vector_field_scale( 1 ), m_isvalid( false ), 
+    m_fieldgrp( 0 ), m_fieldvelgrp( 0 ), m_field_scale( 1 ), m_isvalid( false ), 
     m_isTimeDep( false ), m_is_aux_same_topo( false ), 
     m_pgdp_hnd( gdpHnd ), m_pgdp_aux1_hnd( GU_ConstDetailHandle() ),
     m_pgdp_aux2_hnd( GU_ConstDetailHandle() ), m_tinc( tinc ), m_substeps( substeps )
@@ -312,19 +338,27 @@ Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
         return ;
     }
 
-    if( m_pgdp->getNumPrimitives() == 0 )
+    if( m_pgdp->getNumPoints() == 0 )
     {
         m_type = Type::FIELD_NOT_SUPPORTED;
         return ;
     }
-    const GEO_Primitive *prim = m_pgdp->getGEOPrimitive( m_pgdp->primitiveOffset( 0 ) );
-    if ( !prim )
+    if( m_pgdp->getNumPrimitives() > 0 )
     {
-        m_type = Type::FIELD_NOT_SUPPORTED;
-        return ;
-    }
+        const GEO_Primitive *prim = m_pgdp->getGEOPrimitive( m_pgdp->primitiveOffset( 0 ) );
+        if ( !prim )
+        {
+            m_type = Type::FIELD_NOT_SUPPORTED;
+            return ;
+        }
 
-    m_prim_type = prim->getTypeId().get();
+        m_prim_type = prim->getTypeId().get();
+    }
+    else
+        m_prim_type = GA_PRIMNONE;
+
+    // TODO: remap type_hinto into GeoType depending of the field, generic or
+    // collision, UI is different
     m_geo_type = getGeoType( m_pgdp, type_hint );
 
     // If user don't set type explicitly, guessed it from geo.
@@ -340,6 +374,7 @@ Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
     // Validate field
     if( !validateField() )
     {
+        std::cout << "Field not validated" << std::endl;
         m_enable = false;
         m_type = Type::FIELD_NOT_SUPPORTED;
         m_geo_type = GeoType::GEO_NOT_SUPPORTED;
@@ -349,12 +384,15 @@ Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
     // Get field mean primitives
     if( !getFieldData() )
     {
+        std::cout << "Field cant grab data" << std::endl;
         m_isvalid = false;
         m_type = Type::FIELD_NOT_SUPPORTED;
         m_geo_type = GeoType::GEO_NOT_SUPPORTED;
     }
     // Get BBox
     calculateBBox();
+
+    std::cout << "Field detail: " << m_pgdp << std::endl;
 
 
     m_enable = true;
@@ -410,22 +448,24 @@ Field::validateField()
     m_isvalid = false;
 
     // If field setup failed
+    std::cout << "Field type: " << int(m_type) << ", Geo type: " << int(m_geo_type) << std::endl;
     if( m_type == Type::FIELD_NOT_SUPPORTED || m_geo_type == GeoType::GEO_NOT_SUPPORTED )
         return m_isvalid;
 
     // Fields incompatibility
     Type guessed_type = guessFieldType(m_pgdp);
+    std::cout << "Guessed field: " << int(guessed_type) << std::endl;
     if( guessed_type == Type::FIELD_NOT_SUPPORTED )
         return  m_isvalid;
-    if( guessed_type == Type::COLLISION && m_type != Type::COLLISION)
-        return m_isvalid;
+    //if( guessed_type == Type::COLLISION && m_type != Type::COLLISION )
+        //return m_isvalid;
 
     // Geo type incompatibility
-    if( m_geo_type == GeoType::META && m_type == Type::ADVECT )
-        return m_isvalid;
+    //if( m_geo_type == GeoType::META && m_type == Type::ADVECT )
+        //return m_isvalid;
 
-    if( m_geo_type == GeoType::POLY && m_type != Type::COLLISION )
-        return m_isvalid;
+    //if( m_geo_type == GeoType::POLY && m_type != Type::COLLISION )
+        //return m_isvalid;
 
     m_isvalid = true;
     return m_isvalid;
@@ -542,15 +582,15 @@ Field::getInvert(  )
 }
 
 void 
-Field::setCollisionBehaviour( int type )
+Field::setBehaviour( int type )
 {
-    m_col_behaviour = type;
+    m_behaviour = type;
 }
 
 int
-Field::getCollisionBehaviour(  )
+Field::getBehaviour(  )
 {
-    return m_col_behaviour;
+    return m_behaviour;
 }
 
 void 
@@ -652,15 +692,15 @@ Field::getFieldVelGroup(  ) const
 }
 
 void 
-Field::setVectorFieldScale( const float scale )
+Field::setFieldScale( const float scale )
 {
-    m_vector_field_scale = scale;
+    m_field_scale = scale;
 }
 
 float 
-Field::getVectorFieldScale(  ) const
+Field::getFieldScale(  ) const
 {
-    return m_vector_field_scale;
+    return m_field_scale;
 }
 
 bool 
@@ -956,6 +996,7 @@ Field::getVelocityVolumePrimitive( const GEO_Primitive *prims[], bool get_first_
 {
     if( !isValid( ) )
         return false;
+    // TODO: Remove this condition for other fields
     if( m_type != Type::COLLISION )
         return false;
 
@@ -1161,10 +1202,216 @@ Field::getVelocityVolumePrimitive( const GEO_Primitive *prims[], bool get_first_
     return false;
 }
 
+bool
+Field::getForceVolumePrimitive( const GEO_Primitive *prims[], bool get_first_if_no_name)
+{
+    if( !isValid( ) )
+        return false;
+
+    prims[0] = prims[1] = prims[2] = 0;
+    m_mean_vector_vol_is_vdb = false;
+    if( m_geo_type == GeoType::SDF ||  m_geo_type == GeoType::FOG )
+    {
+        GOP_Manager manager;
+        const GA_PrimitiveGroup *fieldvelgrp = 0;
+
+        if( m_fieldvelgrp.isstring() )
+            fieldvelgrp = manager.parsePrimitiveGroups( m_fieldvelgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+
+        GA_ROHandleS name(m_pgdp->findPrimitiveAttribute("name"));
+        if(name.isValid())
+        {
+            GEO_Primitive *prim;
+            int i = 0;
+            GA_FOR_ALL_GROUP_PRIMITIVES( m_pgdp, fieldvelgrp, prim )
+            {
+                if( prim->getTypeId() == GA_PRIMVOLUME || prim->getTypeId() == GA_PRIMVDB ) 
+                {
+                    if( !fieldvelgrp )
+                    {
+                        // If no group set, then use predefined names
+                        UT_String vol_name(name.get(prim->getMapOffset()));
+                        if (vol_name.isstring())
+                        {
+                            if( vol_name == "force.x" )
+                            {
+                                if( prim->getTypeId() == GA_PRIMVOLUME ) 
+                                    prims[0] = prim;
+                                else if( prim->getTypeId() == GA_PRIMVDB  && ((GEO_PrimVDB*)prim)->getTupleSize() == 1)
+                                {
+                                    m_mean_vector_vol_is_vdb = true;
+                                    prims[0] = prim;
+                                }
+                                else
+                                    return false;
+                            }
+                            else if( vol_name == "force.y" )
+                            {
+                                if( prim->getTypeId() == GA_PRIMVOLUME ) 
+                                    prims[1] = prim;
+                                else if( prim->getTypeId() == GA_PRIMVDB  && ((GEO_PrimVDB*)prim)->getTupleSize() == 1)
+                                    prims[1] = prim;
+                                else
+                                    return false;
+                            }
+                            else if( vol_name == "force.z" )
+                            {
+                                if( prim->getTypeId() == GA_PRIMVOLUME ) 
+                                    prims[2] = prim;
+                                else if( prim->getTypeId() == GA_PRIMVDB  && ((GEO_PrimVDB*)prim)->getTupleSize() == 1)
+                                    prims[2] = prim;
+                                else
+                                    return false;
+                            }
+                            else if( vol_name == "force" )
+                            {
+                                if( prim->getTypeId( ) == GA_PRIMVDB && ((GEO_PrimVDB*)prim)->getTupleSize() == 3 )
+                                {
+                                    prims[0] = prim; prims[1] = prim; prims[2] = prim;
+                                    m_mean_vector_vol_is_vdb = true;
+                                    return true;
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        // If group set, pick first three prims, or first vector
+                        // VDB
+                        switch( i )
+                        {
+                            case 0:
+                                {
+                                    // Prim 0
+                                    if( prim->getTypeId() == GA_PRIMVOLUME ) 
+                                        prims[0] = prim;
+                                    else if( prim->getTypeId() == GA_PRIMVDB )
+                                    {
+                                        if( ((GEO_PrimVDB*)prim)->getTupleSize() == 1 )
+                                            prims[0] = prim;
+                                        else if( ((GEO_PrimVDB*)prim)->getTupleSize() == 3 )
+                                        {
+                                            prims[0] = prim; prims[1] = prim; prims[2] = prim;
+                                            return true;
+                                        }
+                                        else
+                                            return false;
+                                    }
+                                    else
+                                        return false;
+                                    break;
+                                }
+                            case 1:
+                                {
+                                    // Prim 1
+                                    if( prim->getTypeId() == GA_PRIMVOLUME ) 
+                                        prims[1] = prim;
+                                    else if( prim->getTypeId() == GA_PRIMVDB )
+                                    {
+                                        if( ((GEO_PrimVDB*)prim)->getTupleSize() == 1 )
+                                            prims[1] = prim;
+                                        else
+                                            return false;
+                                    }
+                                    else
+                                        return false;
+                                    break;
+                                }
+                            case 2:
+                                {
+                                    // Prim 2
+                                    if( prim->getTypeId() == GA_PRIMVOLUME ) 
+                                        prims[2] = prim;
+                                    else if( prim->getTypeId() == GA_PRIMVDB )
+                                    {
+                                        if( ((GEO_PrimVDB*)prim)->getTupleSize() == 1 )
+                                            prims[2] = prim;
+                                        else
+                                            return false;
+                                    }
+                                    else
+                                        return false;
+                                    break;
+                                }
+                        }
+                    }
+                }
+                i++; // prim in group counter
+            }
+
+            // Check that everything has been ok and exit
+            if( prims[0] != 0 && prims[1] != 0 && prims[2] != 0 )
+                return true;
+            else
+                return false;
+        }
+        if( get_first_if_no_name && m_pgdp->getNumPrimitives() >= 3 )
+        {
+            const GEO_Primitive *prim;
+            // Prim 0
+            prim = m_pgdp->getGEOPrimitive(m_pgdp->primitiveOffset(0));
+            if( prim->getTypeId() == GA_PRIMVOLUME ) 
+                prims[0] = prim;
+            else if( prim->getTypeId() == GA_PRIMVDB )
+            {
+                if( ((GEO_PrimVDB*)prim)->getTupleSize() == 1 )
+                    prims[0] = prim;
+                else if( ((GEO_PrimVDB*)prim)->getTupleSize() == 3 )
+                {
+                    prims[0] = prim; prims[1] = prim; prims[2] = prim;
+                    return true;
+                }
+                else
+                    return false;
+            }
+            else
+                return false;
+
+            // Prim 1
+            prim = m_pgdp->getGEOPrimitive(m_pgdp->primitiveOffset(1));
+            if( prim->getTypeId() == GA_PRIMVOLUME ) 
+                prims[1] = prim;
+            else if( prim->getTypeId() == GA_PRIMVDB )
+            {
+                if( ((GEO_PrimVDB*)prim)->getTupleSize() == 1 )
+                    prims[1] = prim;
+                else
+                    return false;
+            }
+            else
+                return false;
+
+            // Prim 2
+            prim = m_pgdp->getGEOPrimitive(m_pgdp->primitiveOffset(2));
+            if( prim->getTypeId() == GA_PRIMVOLUME ) 
+                prims[2] = prim;
+            else if( prim->getTypeId() == GA_PRIMVDB )
+            {
+                if( ((GEO_PrimVDB*)prim)->getTupleSize() == 1 )
+                    prims[2] = prim;
+                else
+                    return false;
+            }
+            else
+                return false;
+
+            return true;
+        }
+        else
+            return false;
+    }
+    else
+        return false;
+
+    return false;
+
+    return false;
+}
+
 bool 
 Field::getFieldData(  )
 {
-    //cout << "Update Field data!!!!!!!!!!!!!!!!" << endl;
+    std::cout << "Update Field data!!!!!!!!!!!!!!!!" << std::endl;
     // reset mean prims
     m_mean_vol_prim = 0;
     m_mean_vector_vol_prims[0] = m_mean_vector_vol_prims[1] = m_mean_vector_vol_prims[2] = 0;
@@ -1332,6 +1579,113 @@ Field::getFieldData(  )
 
                 break;
             }
+
+        case Type::FORCE :
+            {
+                std::cout << "Try to get field data for a force field" << std::endl;
+                switch( m_geo_type )
+                {
+                    case GeoType::SDF :
+                        {
+                            // SDF Force not supported
+                            return false;
+                        }
+                    case GeoType::FOG :
+                        {
+                            // FOG force field
+                            if( !getForceVolumePrimitive( m_mean_vector_vol_prims ) )
+                                return false;
+                            m_hasvel_vols = true;
+                            m_mean_vol_prim = m_mean_vector_vol_prims[0] ;
+                            if( !m_mean_vol_prim )
+                                return false;
+                            if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vol_is_vdb = false;
+                            }
+                            else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vol_is_vdb = true;
+                            }
+                            break;
+                        }
+                    case GeoType::META :
+                        {
+                            // Metaballs collisions
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldgrp = 0;
+
+                            if( m_fieldgrp.isstring() )
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
+                                    const_cast<GA_PrimitiveGroup*>(fieldgrp) );
+                            if( !m_mballs_expr )
+                                return false;
+                            m_force_ref = m_pgdp->findPointAttribute( "force" );
+                            if( m_force_ref.isValid( ) )
+                            {
+                                m_force_hnd.bind( m_force_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    case GeoType::POLY :
+                        {
+                            // Polygons force field
+                            // Create intersect cache
+                            if( !m_intersect )
+                                m_intersect = new GU_RayIntersect();
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldgrp = 0;
+
+                            if( m_fieldgrp.isstring() )
+                            {
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            }
+                            m_intersect->init( m_pgdp, fieldgrp );
+
+                            // TODO: Force attr is optional for poly field.
+                            // Should appear in outliner if detected
+                            // Check useful attributes
+                            m_force_ref = m_pgdp->findPointAttribute( "force" );
+                            if( m_force_ref.isValid( ) )
+                            {
+                                m_force_hnd.bind( m_force_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    case GeoType::PTC :
+                        {
+                            // Point cloud force field
+
+                            // Check needed attributes
+                            m_force_ref = m_pgdp->findPointAttribute( "force" );
+                            if( m_force_ref.isValid( ) )
+                            {
+                                m_force_hnd.bind( m_force_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    default:
+                        {
+                            return false;
+                        }
+
+                        break;
+                }
+
+                break;
+            }
+            // TODO: add velocity/advect field
+            // TODO: add drag field
+            // TODO: add kill field
+            // TODO: add target field
+            // TODO: add density field
 
         default :
             return false;
@@ -1582,6 +1936,14 @@ Field::fieldOutliner ( int indent )
 
                     break;
                 }
+            case GeoType::PTC :
+                {
+                    // Point cloud field
+                    buf2.sprintf( "%*c- Geometry type: Point cloud\n", indent, ' ');
+                    buf += buf2;
+
+                    break;
+                }
 
             default:
                 break;
@@ -1704,7 +2066,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
     short inv = ( ( m_invert ) ? -1 : 1 ) * ( ( m_force_field_invert ) ? -1 : 1 );
     UT_Vector3 sample_pos( properties.pos );
 
-    if(getCollisionBehaviour() == NOCOLLISION || getCollisionBehaviour() == SPLIT)
+    if(getBehaviour() == NOCOLLISION || getBehaviour() == SPLIT)
         return false;
 
     // Collision detection
@@ -2178,9 +2540,9 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                     if( m_has_N )
                     {
                         //if( !evaluateAttribAtPrim( colN, colPrim, colUVW, m_N_hnd.getAttribute( ) ) )
-                        if( !evaluateAttribAtPrim( colN, colPrim, colUVW, m_pgdp->findPointAttribute( "N" ).getAttribute() ) )
+                        if( !evaluateAttribAtPrim( colN, colPrim, colUVW, m_pgdp->findPointAttribute( "N" ) ) )
                         {
-                            cout << "Error doing col normal interpolation" << endl;
+                            std::cout << "Error doing col normal interpolation" << std::endl;
                             return false;
                         }
                     }
@@ -2196,10 +2558,10 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                     // Get collision velocity
                     if( m_has_v )
                     {
-                        if( !evaluateAttribAtPrim( colV, colPrim, colUVW, m_pgdp->findPointAttribute( "v" ).getAttribute()  ) )
+                        if( !evaluateAttribAtPrim( colV, colPrim, colUVW, m_pgdp->findPointAttribute( "v" ) ) )
                         {
-                            cout << "Error doing col vel interpolation" << endl;
-                            cout << "Attribute for velocity: " <<  m_v_hnd.getAttribute( )->getName() << endl;
+                            std::cout << "Error doing col vel interpolation" << std::endl;
+                            std::cout << "Attribute for velocity: " <<  m_v_hnd.getAttribute( )->getName() << std::endl;
                             return false;
                         }
                         //cout << "Collision Vel for particle " << properties.id << ": " << colV << endl;
@@ -2218,8 +2580,8 @@ Field::solveFieldCollision ( ParticleProperties &properties )
         //colN.normalize();
         // Scale collision vel
         //cout << "Collision detected!!!!!" << endl;
-        colV *= m_vector_field_scale;
-        switch ( getCollisionBehaviour() )
+        colV *= m_field_scale;
+        switch ( getBehaviour() )
         {
             case PASSTHROUGH:
                 break;

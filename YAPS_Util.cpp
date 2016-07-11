@@ -8,7 +8,7 @@
     *
     * Created:	    November 21, 2014 - 17:59 PM
     *
-    * Last Change: October 30, 2015 - 15:59 PM.
+    * Last Change: July 08, 2016 - 12:22 PM.
     *
  */
 
@@ -124,8 +124,8 @@ evaluateAttribAtPrim( UT_Vector3 &val, const GEO_Primitive *prim, const UT_Vecto
     if( attrib->getStorageClass( ) != GA_STORECLASS_FLOAT
             || attrib->getTupleSize( ) != 3 )
     {
-        cout << "\tAttribute: " << attrib->getName() << endl;
-        cout << "\tStorage: " <<  int(attrib->getStorageClass( )) << ", Tuple size: " << attrib->getTupleSize( )<< endl;
+        std::cout << "\tAttribute: " << attrib->getName() << std::endl;
+        std::cout << "\tStorage: " <<  int(attrib->getStorageClass( )) << ", Tuple size: " << attrib->getTupleSize( )<< std::endl;
         return false;
     }
     //cout << "DEBUG3" << endl;

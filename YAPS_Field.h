@@ -10,7 +10,7 @@
  *
  * Created:	    November 06, 2014 - 11:03 AM
  *
- * Last Change: December 01, 2015 - 16:09 PM.
+ * Last Change: July 08, 2016 - 18:50 PM.
  *
  */
 
@@ -32,17 +32,26 @@ class GU_RayIntersect;
 
 // #####   DATA TYPES		    #########################################
 /// Geometries types supported for fields
+/// - GEO_NOT_SUPPORTED: generic not detected/supported geo
+/// - SDF: signed distant field volume, level set
+/// - FOG: regular float volume
+/// - META: metaballs
+/// - POLY: surfaces, polygons, nurbs, polysoups, etc ...
+/// - PTC: point cloud
+// TODO: Add point cloud
 enum class GeoType : char
 {
     GEO_NOT_SUPPORTED = 0,
     SDF,
     FOG,
     META,
-    POLY
+    POLY,
+    PTC
 };
 
 
 /// Fields types
+// TODO: Document what is every type of field
 enum class Type : char
 {
     FIELD_NOT_SUPPORTED = 0,
@@ -51,7 +60,8 @@ enum class Type : char
     FORCE,
     ADVECT,
     KILL,
-    DRAG
+    DRAG,
+    TARGET
 };
 
 // #####   TYPE DEFINITIONS		#####################################
@@ -298,7 +308,7 @@ class Field
          *
          * @return void
          */
-        void setCollisionBehaviour( int type=0 );
+        void setBehaviour( int type=0 );
 
         /**
          * @brief set collision behaviour
@@ -307,7 +317,7 @@ class Field
          *
          * @return int
          */
-        int getCollisionBehaviour(  );
+        int getBehaviour(  );
 
         /**
          * @brief set collision threshold
@@ -454,20 +464,20 @@ class Field
         /**
          * @brief set scale for vector fields
          *
-         * This can be used to scale any vector magnitude, like collision
+         * This can be used to scale any field effect, like collision
          * velocity, velocity fields or force fields.
          * It is used by several fields.
          * 
          * @return void
          */
-        void setVectorFieldScale( const float scale );
+        void setFieldScale( const float scale );
 
         /**
          * @brief return scale for vector fields.
          *
          * @return scale
          */
-        float getVectorFieldScale(  ) const;
+        float getFieldScale(  ) const;
 
         /**
          * @brief refresh field detail from SOP Node
@@ -777,10 +787,10 @@ class Field
          */
         bool    m_invert;
         /**
-         * @var m_col_behaviour
-         * Collisions behaviour
+         * @var m_behaviour
+         * Field behaviour
          */
-        int    m_col_behaviour;
+        int    m_behaviour;
         /**
          * @var m_col_threshold
          * Collisions threshold
@@ -961,6 +971,17 @@ class Field
          */
         GA_ROAttributeRef m_N2_ref;
 
+        /**
+            * @var m_force_ref
+            * Force attribute reference
+         */
+        GA_ROAttributeRef m_force_ref;
+
+        /**
+            * @var m_force_hnd
+            * Force attribute handler
+         */
+        GA_ROHandleV3 m_force_hnd;
 
         /**
             * @var m_force_field_invert
@@ -984,11 +1005,11 @@ class Field
         UT_BoundingBox m_bbox2;
 
         /**
-            * @var m_vector_field_scale
-            * Generic scale for vector fields, this can be used to scale
+            * @var m_field_scale
+            * Generic scale for fields, this can be used to scale
             * velocities, forces, etc ...
          */
-        float m_vector_field_scale;
+        float m_field_scale;
 
         /**
             * @brief get field collision volume primitive
@@ -1021,18 +1042,36 @@ class Field
             *
             * Looking into type of geometry and names guess best primitive for
             * velocity queries.
-            * It will look into names like: vel or v
+            * It will look into names like: vel.[xyz] or v.[xyz]
             * If none of these exists then the first volume prim in the detail
             * will be returned if get_first_if_no_name is set, otherwise 0.
             *
             * @param prims array of 3 prims pointers, the 3 prims for the vector
             * volume field
-            * @param get_first_if_no_name whether or not to retun first prim if
+            * @param get_first_if_no_name whether or not to return first prim if
             * there is no named primitives
             *
             * @return boolean. True if prims has some valid data
          */
         bool getVelocityVolumePrimitive( const GEO_Primitive *prims[], bool get_first_if_no_name=false  );
+
+        /**
+            * @brief get field force volumes
+            *
+            * Looking into type of geometry and names guess best primitive for
+            * force queries.
+            * It will look into names like: force.[xyz]
+            * If none of these exists then the first volume prim in the detail
+            * will be returned if get_first_if_no_name is set, otherwise 0.
+            *
+            * @param prims array of 3 prims pointers, the 3 prims for the vector
+            * volume field
+            * @param get_first_if_no_name whether or not to return first prim if
+            * there is no named primitives
+            *
+            * @return boolean. True if prims has some valid data
+         */
+        bool getForceVolumePrimitive( const GEO_Primitive *prims[], bool get_first_if_no_name=false  );
 
         /**
             * @brief get mean field data

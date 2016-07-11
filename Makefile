@@ -15,17 +15,19 @@ SOURCES = SOP_YAPS.cpp YAPS_Field.cpp YAPS_Util.cpp
 # Use the highest optimization level.
 #OPTIMIZER = -O3
 
-# Preprocessor flsgs
+# Preprocessor flags
 CXXFLAGS = -DIGNORE_HDK_DEPRECATIONS -std=c++0x
-#CXXFLAGS = -g -ggdb
-#CXXFLAGS = -DUT_DEBUG
+ifeq ($(HOUDINI_MAJOR_RELEASE), 15)
+	CXXFLAGS = -std=c++0x
+	CXX = g++481
+endif
 
 # Libraries:
 # For Dneg compile
-ifdef SHOW
-	LIBDIRS = -L/apps/Linux64/gcc/gcc446/lib64
-	LIBS = -Wl,-rpath /apps/Linux64/gcc/gcc446/lib64
-endif
+#ifdef SHOW
+	#LIBDIRS = -L/apps/Linux64/gcc/gcc446/lib64
+	#LIBS = -Wl,-rpath /apps/Linux64/gcc/gcc446/lib64
+#endif
 #LIBS = -Wl,-stdlib=libstdc++,-lstdc++
 
 # Icon
