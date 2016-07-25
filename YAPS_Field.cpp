@@ -13,7 +13,7 @@
     *
     * Created:	    November 06, 2014 - 11:04 AM
     *
-    * Last Change: July 08, 2016 - 18:54 PM.
+    * Last Change: July 22, 2016 - 18:10 PM.
     *
  */
 
@@ -29,12 +29,14 @@
 #include <GA/GA_Stat.h>
 
 #include <GEO/GEO_MetaExpr.h>
+#include <GEO/GEO_PointTree.h>
 
 #include <TS/TS_Expression.h>
 
 #include <UT/UT_String.h>
 #include <UT/UT_Thread.h>
 #include <UT/UT_Version.h>
+#include <UT/UT_Ramp.h>
 
 #include <SOP/SOP_Node.h>
 
@@ -296,9 +298,22 @@ Field::guessFieldType( const GU_Detail *mygdp )
     return Type::FIELD_NOT_SUPPORTED;
 }
 
+OverallType 
+Field::getOverallType ( Type type )
+{
+    if( type == Type::DENSITY || type == Type::COLLISION || type == Type::FORCE || 
+            type == Type::ADVECT || type == Type::DRAG || type == Type::TARGET )
+        return OverallType::MOTION;
+    else if( type == Type::KILL )
+        return OverallType::STATE;
+    else
+        return OverallType::NONE;
+
+}
+
 Field::Field( int substeps, double tinc )
 : m_pgdp( 0 ), m_pgdp_aux1( 0 ), m_pgdp_aux2( 0 ), m_type( Type::FIELD_NOT_SUPPORTED ), 
-    m_sopnode( 0 ), m_mean_vol_prim( 0 ), m_hasvel_vols( false ), m_force_field_invert(false), 
+    m_sopnode( 0 ), m_mean_vol_prim( 0 ), m_has_vector_vols( false ), m_force_field_invert(false), 
     m_mballs_expr( 0 ), m_has_v( false ), m_intersect( 0 ), m_intersect2( 0 ), m_intersect3( 0 ), 
     m_fieldgrp( 0 ), m_fieldvelgrp( 0 ), m_field_scale( 1 ), m_isvalid( false ), 
     m_isTimeDep( false ), m_is_aux_same_topo( false ), 
@@ -314,7 +329,7 @@ Field::Field( int substeps, double tinc )
 Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
                 const char* primgrp, const char* primvelgrp, int substeps, double tinc)
 : m_pgdp( 0 ), m_pgdp_aux1( 0 ), m_pgdp_aux2( 0 ), m_type(field_type), m_sopnode( 0 ),
-    m_mean_vol_prim( 0 ), m_hasvel_vols(false), m_force_field_invert(false), 
+    m_mean_vol_prim( 0 ), m_has_vector_vols(false), m_force_field_invert(false), 
     m_mballs_expr( 0 ), m_has_v( false ), m_intersect( 0 ), m_intersect2( 0 ), m_intersect3( 0 ), 
     m_fieldgrp( 0 ), m_fieldvelgrp( 0 ), m_field_scale( 1 ), m_isvalid( false ), 
     m_isTimeDep( false ), m_is_aux_same_topo( false ), 
@@ -357,13 +372,12 @@ Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
     else
         m_prim_type = GA_PRIMNONE;
 
-    // TODO: remap type_hinto into GeoType depending of the field, generic or
-    // collision, UI is different
     m_geo_type = getGeoType( m_pgdp, type_hint );
 
     // If user don't set type explicitly, guessed it from geo.
     if( m_type == Type::FIELD_NOT_SUPPORTED )
         m_type = guessFieldType( m_pgdp );
+    m_overalltype = getOverallType( m_type );
 
     // Save groups
     if( primgrp )
@@ -392,9 +406,6 @@ Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
     // Get BBox
     calculateBBox();
 
-    std::cout << "Field detail: " << m_pgdp << std::endl;
-
-
     m_enable = true;
 }
 
@@ -422,6 +433,7 @@ Field::~Field( )
         m_pgdp_hnd.unlock( m_pgdp );
         m_pgdp_hnd = GU_ConstDetailHandle();
         m_pgdp = 0;
+        m_point_tree.clear();
     }
     if( m_pgdp_aux1_hnd.isValid( ) )
     {
@@ -439,6 +451,7 @@ Field::~Field( )
         m_pgdp_aux2_hnd = GU_ConstDetailHandle();
         m_pgdp_aux2 = 0;
     }
+
 }
 
 
@@ -448,13 +461,13 @@ Field::validateField()
     m_isvalid = false;
 
     // If field setup failed
-    std::cout << "Field type: " << int(m_type) << ", Geo type: " << int(m_geo_type) << std::endl;
+    //std::cout << "Field type: " << int(m_type) << ", Geo type: " << int(m_geo_type) << std::endl;
     if( m_type == Type::FIELD_NOT_SUPPORTED || m_geo_type == GeoType::GEO_NOT_SUPPORTED )
         return m_isvalid;
 
     // Fields incompatibility
     Type guessed_type = guessFieldType(m_pgdp);
-    std::cout << "Guessed field: " << int(guessed_type) << std::endl;
+    //std::cout << "Guessed field: " << int(guessed_type) << std::endl;
     if( guessed_type == Type::FIELD_NOT_SUPPORTED )
         return  m_isvalid;
     //if( guessed_type == Type::COLLISION && m_type != Type::COLLISION )
@@ -668,8 +681,7 @@ Field::getSOPNode(  ) const
 void 
 Field::setFieldGroup( const char *grpname )
 {
-    m_fieldgrp = grpname;
-    m_fieldgrp.harden();
+    m_fieldgrp.harden( grpname );
 }
 
 const char*
@@ -681,8 +693,7 @@ Field::getFieldGroup(  ) const
 void 
 Field::setFieldVelGroup( const char *grpname )
 {
-    m_fieldvelgrp = grpname;
-    m_fieldvelgrp.harden();
+    m_fieldvelgrp.harden( grpname );
 }
 
 const char*
@@ -707,10 +718,6 @@ bool
 Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp, 
                 const OP_Context *auxContext1, const OP_Context *auxContext2 )
 {
-
-    // TODO: use auxContext1[12] to load needed auxiliary geo
-    // change m_pgdp_next by m_pgdp_aux1, and so on
-
     // Load aux gdp if needed
     if( needAuxGdp && auxContext1)
     {
@@ -858,8 +865,6 @@ Field::getCollisionVolumePrimitive(  )
 
     if( !isValid( ) )
         return 0;
-    if( m_type != Type::COLLISION )
-        return 0;
 
     if( m_geo_type == GeoType::SDF ||  m_geo_type == GeoType::FOG )
     {
@@ -928,13 +933,11 @@ Field::getCollisionVolumePrimitive(  )
 }
 
 const GEO_Primitive* 
-Field::getDensityVolumePrimitive(  )
+Field::getDensityVolumePrimitive( const char* alt_name  )
 {
-    GEO_Primitive *prim;
+    GEO_Primitive *prim = 0;
 
     if( !isValid( ) )
-        return 0;
-    if( m_type != Type::COLLISION )
         return 0;
 
     if( m_geo_type == GeoType::SDF ||  m_geo_type == GeoType::FOG )
@@ -960,11 +963,12 @@ Field::getDensityVolumePrimitive(  )
                         UT_String vol_name(name.get(prim->getMapOffset()));
                         if (vol_name.isstring())
                         {
+                            if( alt_name && ( vol_name == alt_name ) )
+                                return prim;
                             if( vol_name == "density" )
                                 return prim;
                         }
                     }
-                    return prim;
                 }
             }
         }
@@ -996,9 +1000,6 @@ Field::getVelocityVolumePrimitive( const GEO_Primitive *prims[], bool get_first_
 {
     if( !isValid( ) )
         return false;
-    // TODO: Remove this condition for other fields
-    if( m_type != Type::COLLISION )
-        return false;
 
     prims[0] = prims[1] = prims[2] = 0;
     m_mean_vector_vol_is_vdb = false;
@@ -1008,7 +1009,8 @@ Field::getVelocityVolumePrimitive( const GEO_Primitive *prims[], bool get_first_
         const GA_PrimitiveGroup *fieldvelgrp = 0;
 
         if( m_fieldvelgrp.isstring() )
-            fieldvelgrp = manager.parsePrimitiveGroups( m_fieldvelgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+            fieldvelgrp = manager.parsePrimitiveGroups( 
+                    m_fieldvelgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
 
         GA_ROHandleS name(m_pgdp->findPrimitiveAttribute("name"));
         if(name.isValid())
@@ -1411,11 +1413,11 @@ Field::getForceVolumePrimitive( const GEO_Primitive *prims[], bool get_first_if_
 bool 
 Field::getFieldData(  )
 {
-    std::cout << "Update Field data!!!!!!!!!!!!!!!!" << std::endl;
+    //std::cout << "Update Field data!!!!!!!!!!!!!!!!" << std::endl;
     // reset mean prims
     m_mean_vol_prim = 0;
     m_mean_vector_vol_prims[0] = m_mean_vector_vol_prims[1] = m_mean_vector_vol_prims[2] = 0;
-    m_hasvel_vols = false;
+    m_has_vector_vols = false;
 
     // Number of threads used by the particle system:
     //UT_ThreadFarm pool;
@@ -1444,7 +1446,7 @@ Field::getFieldData(  )
                                 m_mean_vol_is_vdb = true;
                             }
                             if( getVelocityVolumePrimitive( m_mean_vector_vol_prims ) )
-                                m_hasvel_vols = true;
+                                m_has_vector_vols = true;
                             break;
                         }
                     case GeoType::FOG :
@@ -1462,7 +1464,7 @@ Field::getFieldData(  )
                                 m_mean_vol_is_vdb = true;
                             }
                             if( getVelocityVolumePrimitive( m_mean_vector_vol_prims ) )
-                                m_hasvel_vols = true;
+                                m_has_vector_vols = true;
                             break;
                         }
                     case GeoType::META :
@@ -1561,12 +1563,6 @@ Field::getFieldData(  )
                                         return false;
                                 }
                             }
-                            // TODO: scan height of both geos
-                            //cout << "End geo first point" << m_pgdp->getPos3(m_pgdp->pointOffset(0)) << endl;
-                            //if( m_pgdp_next )
-                            //{
-                                //cout << "Start geo first point" << m_pgdp_next->getPos3(m_pgdp2->pointOffset(0)) << endl;
-                            //}
                             break;
                         }
                     default:
@@ -1582,30 +1578,66 @@ Field::getFieldData(  )
 
         case Type::FORCE :
             {
-                std::cout << "Try to get field data for a force field" << std::endl;
+                //std::cout << "Try to get field data for a force field" << std::endl;
                 switch( m_geo_type )
                 {
                     case GeoType::SDF :
                         {
-                            // SDF Force not supported
-                            return false;
+                            // SDF force field
+                            // SDF used to check if particles are inside and
+                            // possible distance to surface for decay
+                            m_mean_vol_prim = getCollisionVolumePrimitive(  );
+                            if( m_mean_vol_prim )
+                            {
+                                if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                                {
+                                    m_mean_vol_is_vdb = false;
+                                }
+                                else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                                {
+                                    m_mean_vol_is_vdb = true;
+                                }
+                            }
+                            if( !getForceVolumePrimitive( m_mean_vector_vol_prims ) )
+                                return false;
+                            m_has_vector_vols = true;
+                            if( m_mean_vector_vol_prims[0]->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vector_vol_is_vdb  = false;
+                            }
+                            else if( m_mean_vector_vol_prims[0]->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vector_vol_is_vdb   = true;
+                            }
+                            break;
                         }
                     case GeoType::FOG :
                         {
                             // FOG force field
+                            // Density volume or force volume used as mask to
+                            // scale force effect
+                            m_mean_vol_prim = getDensityVolumePrimitive( "force" );
+                            if( m_mean_vol_prim )
+                            {
+                                if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                                {
+                                    m_mean_vol_is_vdb = false;
+                                }
+                                else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                                {
+                                    m_mean_vol_is_vdb = true;
+                                }
+                            }
                             if( !getForceVolumePrimitive( m_mean_vector_vol_prims ) )
                                 return false;
-                            m_hasvel_vols = true;
-                            m_mean_vol_prim = m_mean_vector_vol_prims[0] ;
-                            if( !m_mean_vol_prim )
-                                return false;
-                            if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                            m_has_vector_vols = true;
+                            if( m_mean_vector_vol_prims[0]->getTypeId() == GA_PRIMVOLUME )
                             {
-                                m_mean_vol_is_vdb = false;
+                                m_mean_vector_vol_is_vdb  = false;
                             }
-                            else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                            else if( m_mean_vector_vol_prims[0]->getTypeId() == GA_PRIMVDB )
                             {
-                                m_mean_vol_is_vdb = true;
+                                m_mean_vector_vol_is_vdb   = true;
                             }
                             break;
                         }
@@ -1659,7 +1691,9 @@ Field::getFieldData(  )
                         }
                     case GeoType::PTC :
                         {
-                            // Point cloud force field
+                            // Point cloud field
+                            m_point_tree.build(m_pgdp);
+                            m_point_tree.ensureTreeBuilt();
 
                             // Check needed attributes
                             m_force_ref = m_pgdp->findPointAttribute( "force" );
@@ -1681,11 +1715,417 @@ Field::getFieldData(  )
 
                 break;
             }
-            // TODO: add velocity/advect field
-            // TODO: add drag field
-            // TODO: add kill field
+        case Type::ADVECT :
+            {
+                //std::cout << "Try to get field data for a advect/vel field" << std::endl;
+                switch( m_geo_type )
+                {
+                    case GeoType::SDF :
+                        {
+                            // SDF Vel not supported
+                            m_mean_vol_prim = getCollisionVolumePrimitive(  );
+                            if( m_mean_vol_prim )
+                            {
+                                if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                                {
+                                    m_mean_vol_is_vdb = false;
+                                }
+                                else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                                {
+                                    m_mean_vol_is_vdb = true;
+                                }
+                            }
+                            if( !getVelocityVolumePrimitive( m_mean_vector_vol_prims ) )
+                                return false;
+                            //std::cout << "Velocity field got volumes" << std::endl;
+                            m_has_vector_vols = true;
+                            if( m_mean_vector_vol_prims[0]->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vol_is_vdb = false;
+                            }
+                            else if( m_mean_vector_vol_prims[0]->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vol_is_vdb = true;
+                            }
+                            break;
+                        }
+                    case GeoType::FOG :
+                        {
+                            // FOG vel field
+                            //std::cout << "Velocity field using fog volume" << std::endl;
+                            m_mean_vol_prim = getDensityVolumePrimitive( "vel" );
+                            if( m_mean_vol_prim )
+                            {
+                                if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                                {
+                                    m_mean_vol_is_vdb = false;
+                                }
+                                else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                                {
+                                    m_mean_vol_is_vdb = true;
+                                }
+                            }
+                            if( !getVelocityVolumePrimitive( m_mean_vector_vol_prims ) )
+                                return false;
+                            //std::cout << "Velocity field got volumes" << std::endl;
+                            m_has_vector_vols = true;
+                            if( m_mean_vector_vol_prims[0]->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vol_is_vdb = false;
+                            }
+                            else if( m_mean_vector_vol_prims[0]->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vol_is_vdb = true;
+                            }
+                            break;
+                        }
+                    case GeoType::META :
+                        {
+                            // Metaballs vels
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldgrp = 0;
+
+                            if( m_fieldgrp.isstring() )
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
+                                    const_cast<GA_PrimitiveGroup*>(fieldgrp) );
+                            if( !m_mballs_expr )
+                                return false;
+                            m_v_ref = m_pgdp->findPointAttribute( "v" );
+                            if( m_v_ref.isValid( ) )
+                            {
+                                m_v_hnd.bind( m_v_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    case GeoType::POLY :
+                        {
+                            // Polygons force field
+                            // Create intersect cache
+                            if( !m_intersect )
+                                m_intersect = new GU_RayIntersect();
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldgrp = 0;
+
+                            if( m_fieldgrp.isstring() )
+                            {
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            }
+                            m_intersect->init( m_pgdp, fieldgrp );
+
+                            m_v_ref = m_pgdp->findPointAttribute( "v" );
+                            if( m_v_ref.isValid( ) )
+                            {
+                                m_v_hnd.bind( m_v_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    case GeoType::PTC :
+                        {
+                            // Point cloud field
+                            m_point_tree.build(m_pgdp);
+                            m_point_tree.ensureTreeBuilt();
+
+                            // Check needed attributes
+                            m_v_ref = m_pgdp->findPointAttribute( "v" );
+                            if( m_v_ref.isValid( ) )
+                            {
+                                m_v_hnd.bind( m_v_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    default:
+                        {
+                            return false;
+                        }
+
+                        break;
+                }
+
+                break;
+            }
+        case Type::DRAG :
+            {
+                //std::cout << "Try to get field data for a drag field" << std::endl;
+                switch( m_geo_type )
+                {
+                    case GeoType::SDF :
+                        {
+                            m_mean_vol_prim = getCollisionVolumePrimitive(  );
+                            if( !m_mean_vol_prim )
+                                return false;
+                            if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vol_is_vdb = false;
+                            }
+                            else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vol_is_vdb = true;
+                            }
+                            break;
+                        }
+                    case GeoType::FOG :
+                        {
+                            // FOG drag field
+                            //std::cout << "Drag field using fog volume" << std::endl;
+                            m_mean_vol_prim = getDensityVolumePrimitive( "drag" );
+                            if( !m_mean_vol_prim )
+                                return false;
+                            if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vol_is_vdb = false;
+                            }
+                            else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vol_is_vdb = true;
+                            }
+                            break;
+                        }
+                    case GeoType::META :
+                        {
+                            // Metaballs vels
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldgrp = 0;
+
+                            if( m_fieldgrp.isstring() )
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
+                                    const_cast<GA_PrimitiveGroup*>(fieldgrp) );
+                            if( !m_mballs_expr )
+                                return false;
+                            m_drag_ref = m_pgdp->findPointAttribute( "drag" );
+                            if( m_drag_ref.isValid( ) )
+                            {
+                                m_drag_hnd.bind( m_drag_ref.getAttribute( ) );
+                            }
+                            break;
+                        }
+                    case GeoType::POLY :
+                        {
+                            // Polygons drag field
+                            // Create intersect cache
+                            if( !m_intersect )
+                                m_intersect = new GU_RayIntersect();
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldgrp = 0;
+
+                            if( m_fieldgrp.isstring() )
+                            {
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            }
+                            m_intersect->init( m_pgdp, fieldgrp );
+
+                            m_drag_ref = m_pgdp->findPointAttribute( "drag" );
+                            if( m_drag_ref.isValid( ) )
+                            {
+                                m_drag_hnd.bind( m_drag_ref.getAttribute( ) );
+                            }
+                            break;
+                        }
+                    case GeoType::PTC :
+                        {
+                            // Point cloud drag field
+                            m_point_tree.build(m_pgdp);
+                            m_point_tree.ensureTreeBuilt();
+
+                            // Check needed attributes
+                            m_drag_ref = m_pgdp->findPointAttribute( "drag" );
+                            if( m_drag_ref.isValid( ) )
+                            {
+                                m_drag_hnd.bind( m_drag_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    default:
+                        {
+                            return false;
+                        }
+
+                        break;
+                }
+
+                break;
+            }
+        case Type::KILL :
+            {
+                //std::cout << "Try to get field data for a kill field" << std::endl;
+                switch( m_geo_type )
+                {
+                    case GeoType::SDF :
+                        {
+                            m_mean_vol_prim = getCollisionVolumePrimitive(  );
+                            if( !m_mean_vol_prim )
+                                return false;
+                            if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vol_is_vdb = false;
+                            }
+                            else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vol_is_vdb = true;
+                            }
+                            break;
+                        }
+                    case GeoType::FOG :
+                        {
+                            // FOG kill field
+                            //std::cout << "Kill field using fog volume" << std::endl;
+                            m_mean_vol_prim = getDensityVolumePrimitive( "kill" );
+                            if( !m_mean_vol_prim )
+                                return false;
+                            if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vol_is_vdb = false;
+                            }
+                            else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vol_is_vdb = true;
+                            }
+                            break;
+                        }
+                    case GeoType::META :
+                        {
+                            // Metaballs vels
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldgrp = 0;
+
+                            if( m_fieldgrp.isstring() )
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
+                                    const_cast<GA_PrimitiveGroup*>(fieldgrp) );
+                            if( !m_mballs_expr )
+                                return false;
+                            m_kill_ref = m_pgdp->findPointAttribute( "kill" );
+                            if( m_kill_ref.isValid( ) )
+                            {
+                                m_kill_hnd.bind( m_kill_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    case GeoType::POLY :
+                        {
+                            // Polygons drag field
+                            // Create intersect cache
+                            if( !m_intersect )
+                                m_intersect = new GU_RayIntersect();
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldgrp = 0;
+
+                            if( m_fieldgrp.isstring() )
+                            {
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            }
+                            m_intersect->init( m_pgdp, fieldgrp );
+
+                            m_kill_ref = m_pgdp->findPointAttribute( "kill" );
+                            if( m_kill_ref.isValid( ) )
+                            {
+                                m_kill_hnd.bind( m_kill_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    case GeoType::PTC :
+                        {
+                            // Point cloud drag field
+                            m_point_tree.build(m_pgdp);
+                            m_point_tree.ensureTreeBuilt();
+
+                            // Check needed attributes
+                            m_kill_ref = m_pgdp->findPointAttribute( "kill" );
+                            if( m_kill_ref.isValid( ) )
+                            {
+                                m_kill_hnd.bind( m_kill_ref.getAttribute( ) );
+                            }
+                            else
+                                return false;
+                            break;
+                        }
+                    default:
+                        {
+                            return false;
+                        }
+
+                        break;
+                }
+
+                break;
+            }
+        case Type::DENSITY :
+            {
+                //std::cout << "Try to get field data for a density field" << std::endl;
+                switch( m_geo_type )
+                {
+                    case GeoType::SDF :
+                        {
+                            // SDF density field
+                            //std::cout << "Drag field using fog volume" << std::endl;
+                            m_mean_vol_prim = getCollisionVolumePrimitive( );
+                            if( !m_mean_vol_prim )
+                                return false;
+                            if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vol_is_vdb = false;
+                            }
+                            else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vol_is_vdb = true;
+                            }
+                            break;
+                        }
+                    case GeoType::FOG :
+                        {
+                            // FOG density field
+                            //std::cout << "Drag field using fog volume" << std::endl;
+                            m_mean_vol_prim = getDensityVolumePrimitive( "drag" );
+                            if( !m_mean_vol_prim )
+                                return false;
+                            if( m_mean_vol_prim->getTypeId() == GA_PRIMVOLUME )
+                            {
+                                m_mean_vol_is_vdb = false;
+                            }
+                            else if( m_mean_vol_prim->getTypeId() == GA_PRIMVDB )
+                            {
+                                m_mean_vol_is_vdb = true;
+                            }
+                            break;
+                        }
+                    case GeoType::META :
+                        {
+                            // Metaballs density
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldgrp = 0;
+
+                            if( m_fieldgrp.isstring() )
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
+                                    const_cast<GA_PrimitiveGroup*>(fieldgrp) );
+                            if( !m_mballs_expr )
+                                return false;
+                            break;
+                        }
+                    default:
+                        {
+                            return false;
+                        }
+
+                        break;
+                }
+
+                break;
+            }
             // TODO: add target field
-            // TODO: add density field
 
         default :
             return false;
@@ -1770,7 +2210,7 @@ Field::fieldOutliner ( int indent )
         buf += buf2;
         buf2.sprintf( "%*cIf you are using groups check that they are not empty.\n", indent+2, ' ' );
         buf += buf2;
-        buf2.sprintf( "%*cIf you are not using them but have named volumes, check that names are actually supported for the field type. Check node help.\n", indent+2, ' ' );
+        buf2.sprintf( "%*cIf you are not using them but have named volumes, check that names are actually supported for the field type. Check YAPS help.\n", indent+2, ' ' );
         buf += buf2;
     }
     else
@@ -1831,7 +2271,7 @@ Field::fieldOutliner ( int indent )
                                 buf += buf2;
                             }
                         }
-                        if( m_hasvel_vols )
+                        if( m_has_vector_vols )
                         {
                             if( name.isValid( ) )
                                 buf2.sprintf( "%*c%*c- Velocity volume primitives: %d %d %d ( %s, %s, %s )\n",
@@ -1880,29 +2320,76 @@ Field::fieldOutliner ( int indent )
                     // Vector field
                     else if( m_type == Type::FORCE || m_type == Type::ADVECT )
                     {
-                        if ( !m_mean_vector_vol_prims[0] )
+                        UT_String volume_types ( m_type == Type::FORCE ? "Force" : "Velocity" );
+                        if ( m_mean_vol_prim )
+                        {
+                            if( name.isValid() )
+                            {
+                                buf2.sprintf( "%*c%*c- Volume mask primitive: %d ( %s )\n",
+                                        indent, ' ', 2, ' ',
+                                        (int)m_mean_vol_prim->getMapIndex(), 
+                                        name.get(m_mean_vol_prim->getMapOffset())
+                                        );
+                                if( m_geo_type ==  GeoType::SDF && m_type == Type::COLLISION
+                                        && !strcmp(name.get(m_mean_vol_prim->getMapOffset()), "collision" ) )
+                                {
+                                    buf2.sprintf( "%*c%*c- Volume primitive: %d ( %s ). Collision volumes named collision are automatically inverted.\n",
+                                            indent, ' ', 2, ' ',
+                                            (int)m_mean_vol_prim->getMapIndex(), 
+                                            name.get(m_mean_vol_prim->getMapOffset())
+                                            );
+                                }
+                            }
+                            else
+                                buf2.sprintf( "%*c%*c- Volume primitive: %d\n",
+                                        indent, ' ', 2, ' ',
+                                        (int)m_mean_vol_prim->getMapIndex() 
+                                        );
+                            buf += buf2;
+                        }
+                        // Velocity volumes
+                        if( m_fieldvelgrp.length( ) )
+                        {
+                            buf2.sprintf( "%*c- Using group %s for velocity volumes\n", 
+                                    indent+2, ' ', m_fieldvelgrp.buffer() );
+                            buf += buf2;
+                            GOP_Manager manager;
+                            const GA_PrimitiveGroup *fieldvelgrp = 0;
+                            fieldvelgrp = manager.parsePrimitiveGroups( m_fieldvelgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            if( !fieldvelgrp || !fieldvelgrp->entries() )
+                            {
+                                buf2.sprintf( "%*cWARNING: group %s is empty\n", indent+4, ' ', m_fieldgrp.buffer() );
+                                buf += buf2;
+                            }
+                        }
+                        if( m_has_vector_vols )
+                        {
+                            if( name.isValid( ) )
+                                buf2.sprintf( "%*c%*c- %s volume primitives: %d %d %d ( %s, %s, %s )\n",
+                                        indent, ' ', 2, ' ',
+                                        volume_types.buffer(),
+                                        (int)m_mean_vector_vol_prims[0]->getMapIndex(), 
+                                        (int)m_mean_vector_vol_prims[1]->getMapIndex(),
+                                        (int)m_mean_vector_vol_prims[2]->getMapIndex(),
+                                        name.get(m_mean_vector_vol_prims[0]->getMapOffset()),
+                                        name.get(m_mean_vector_vol_prims[1]->getMapOffset()),
+                                        name.get(m_mean_vector_vol_prims[2]->getMapOffset())
+                                        );
+                            else
+                                buf2.sprintf( "%*c%*c- %s volume primitives: %d %d %d\n ",
+                                        indent, ' ', 2, ' ',
+                                        volume_types.buffer(),
+                                        (int)m_mean_vector_vol_prims[0]->getMapIndex(), 
+                                        (int)m_mean_vector_vol_prims[1]->getMapIndex(),
+                                        (int)m_mean_vector_vol_prims[2]->getMapIndex()
+                                        );
+                        }
+                        else
                         {
                             buf2 += "\t- Error getting volumes from field\n";
                             buf += buf2;
                             break;
                         }
-                        if( name.isValid( ) )
-                            buf2.sprintf( "%*c%*c- Volume primitives: %d %d %d ( %s, %s, %s )\n",
-                                    indent, ' ', 2, ' ',
-                                    (int)m_mean_vector_vol_prims[0]->getMapIndex(), 
-                                    (int)m_mean_vector_vol_prims[1]->getMapIndex(),
-                                    (int)m_mean_vector_vol_prims[2]->getMapIndex(),
-                                    name.get(m_mean_vector_vol_prims[0]->getMapOffset()),
-                                    name.get(m_mean_vector_vol_prims[1]->getMapOffset()),
-                                    name.get(m_mean_vector_vol_prims[2]->getMapOffset())
-                                    );
-                        else
-                            buf2.sprintf( "%*c%*c- Volume primitives: %d %d %d\n ",
-                                    indent, ' ', 2, ' ',
-                                    (int)m_mean_vector_vol_prims[0]->getMapIndex(), 
-                                    (int)m_mean_vector_vol_prims[1]->getMapIndex(),
-                                    (int)m_mean_vector_vol_prims[2]->getMapIndex()
-                                    );
                         buf += buf2;
                     }
                     else
@@ -1968,12 +2455,33 @@ Field::calculateBBox (  )
     {
         case GeoType::SDF: case GeoType::FOG:
             {
-                if( !m_mean_vol_prim )
+                switch( m_type )
                 {
-                    m_bbox.makeInvalid();
+                    // Force and advect fields uses the vector columes as main
+                    // volumes to calculate the bbox.
+                    // Any other field uses the main vol.
+                    case Type::FORCE: case Type::ADVECT:
+                        {
+                            if( !m_mean_vector_vol_prims[0] )
+                            {
+                                m_bbox.makeInvalid();
+                            }
+                            if( !m_mean_vector_vol_prims[0]->getBBox( &m_bbox ) )
+                                m_bbox.makeInvalid();
+                            break;
+                        }
+                    default:
+                        {
+                            if( !m_mean_vol_prim )
+                            {
+                                m_bbox.makeInvalid();
+                            }
+                            if( !m_mean_vol_prim->getBBox( &m_bbox ) )
+                                m_bbox.makeInvalid();
+                            break;
+
+                        }
                 }
-                if( !m_mean_vol_prim->getBBox( &m_bbox ) )
-                    m_bbox.makeInvalid();
                 break;
             }
         case GeoType::META: case GeoType::POLY:
@@ -2048,6 +2556,40 @@ Field::solveCollisionPos ( UT_Vector3 &pos, const UT_Vector3 volgrad, float vols
             break;
     }
 }
+
+bool 
+Field::solveField( ParticleProperties &properties )
+{
+    switch( m_type )
+    {
+        case Type::COLLISION :
+            return solveFieldCollision( properties );
+            break;
+
+        case Type::FORCE :
+            return solveForceField( properties );
+            break;
+
+        case Type::ADVECT :
+            return solveAdvectField( properties );
+            break;
+        case Type::DRAG :
+            return solveDragField( properties );
+            break;
+        case Type::KILL :
+            return solveKillField( properties );
+            break;
+        case Type::DENSITY :
+            return solveDensityField( properties );
+            break;
+
+        default:
+            return false;
+    }
+
+    return false;
+}
+
 
 bool 
 Field::solveFieldCollision ( ParticleProperties &properties )
@@ -2169,7 +2711,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                 }
 
                 // Get velocity volumes
-                if( hasCollided && m_hasvel_vols )
+                if( hasCollided && m_has_vector_vols )
                 {
                     if( !m_mean_vector_vol_is_vdb )
                     {
@@ -2312,7 +2854,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
 
                     }
                 }
-                if( hasCollided && m_hasvel_vols )
+                if( hasCollided && m_has_vector_vols )
                 {
                     if( !m_mean_vector_vol_is_vdb )
                     {
@@ -2617,6 +3159,917 @@ Field::solveFieldCollision ( ParticleProperties &properties )
     return false;
 }
 
+bool 
+Field::solveForceField( ParticleProperties &properties )
+{
+    //std::cout << "Solve force field for particle: " << properties.id << std::endl;
+    if( !isValid( ) )
+        return false;
+    if( m_type != Type::FORCE ) // Only allow fields that calculates forces
+        return false;
+    short inv = ( ( m_invert ) ? -1 : 1 ) * ( ( m_force_field_invert ) ? -1 : 1 );
+    float vol_val = 0;
+    UT_Vector3 force(0.0, 0.0, 0.0);
+    UT_Vector3 sample_pos( properties.pos );
+    bool       need_to_check_inside = false;
+    // In fields that defines a closed surface this controls whether or not it
+    // needs to be evaluated.
+    bool       eval_field = false;
+    float      mask = 1;
+
+    //
+    // Sample force field
+    //
+    switch( m_geo_type )
+    {
+        case GeoType::SDF :
+            {
+                // SDF force field
+                // Quick check before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( m_mean_vol_prim )
+                {
+                    //std::cout << "\tSample SDF for force volumes" << std::endl;
+                    if( !m_mean_vol_is_vdb )
+                    {
+                        // Houdini Volume
+                        GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                        vol_val = vol->getValue( sample_pos ) * inv ;
+                    }
+                    else
+                    {
+                        // VDB volume
+                        GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                        vol_val = vdb->getValueF( sample_pos ) * inv ;
+                    }
+                    if( getFieldApply() == 2 || ( !getFieldApply() && vol_val < 0 ) || ( getFieldApply() && vol_val >= 0 )   ) // Only update mask if is inside
+                        eval_field = true;
+                    else
+                        return true; // Leave, field doesnt need to be evaluated
+                    if( eval_field && getFieldScaleByDist() )
+                        mask = SYSfit( SYSabs( vol_val ), 0, getFieldMaxDist(), 1, 0 );
+                }
+                else
+                    eval_field = true;
+
+                // Get force volumes
+                if( eval_field && m_has_vector_vols && mask )
+                {
+                    if( !m_mean_vector_vol_is_vdb )
+                    {
+                        GEO_PrimVolume *vol0 = (GEO_PrimVolume *)m_mean_vector_vol_prims[0];
+                        GEO_PrimVolume *vol1 = (GEO_PrimVolume *)m_mean_vector_vol_prims[1];
+                        GEO_PrimVolume *vol2 = (GEO_PrimVolume *)m_mean_vector_vol_prims[2];
+                        force.assign(vol0->getValue( sample_pos ),
+                                vol1->getValue( sample_pos ),
+                                vol2->getValue( sample_pos ));
+
+                    }
+                    else
+                    {
+                        GEO_PrimVDB *vdb0 = (GEO_PrimVDB *)m_mean_vector_vol_prims[0];
+                        GEO_PrimVDB *vdb1 = (GEO_PrimVDB *)m_mean_vector_vol_prims[1];
+                        GEO_PrimVDB *vdb2 = (GEO_PrimVDB *)m_mean_vector_vol_prims[2];
+                        if( vdb0->getTupleSize( ) == 3 )
+                        {
+                            force = vdb0->getValueV3( sample_pos );
+                        }
+                        else
+                        {
+                            force.assign(vdb0->getValueF( sample_pos ),
+                                    vdb1->getValueF( sample_pos ),
+                                    vdb2->getValueF(sample_pos ));
+                        }
+                    }
+                }
+
+                break;
+            }
+        case GeoType::FOG :
+            {
+                // FOG force field
+                // Quick check before doing anything
+                //std::cout << "\tSample force volumes" << std::endl;
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( m_mean_vol_prim )
+                {
+                    if( !m_mean_vol_is_vdb )
+                    {
+                        // Houdini Volume
+                        GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                        vol_val = vol->getValue( sample_pos ) * inv ;
+                    }
+                    else
+                    {
+                        // VDB volume
+                        GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                        vol_val = vdb->getValueF( sample_pos ) * inv ;
+                    }
+                    mask = vol_val;
+                }
+
+                // Get force volumes
+                if( m_has_vector_vols && mask )
+                {
+                    if( !m_mean_vector_vol_is_vdb )
+                    {
+                        GEO_PrimVolume *vol0 = (GEO_PrimVolume *)m_mean_vector_vol_prims[0];
+                        GEO_PrimVolume *vol1 = (GEO_PrimVolume *)m_mean_vector_vol_prims[1];
+                        GEO_PrimVolume *vol2 = (GEO_PrimVolume *)m_mean_vector_vol_prims[2];
+                        force.assign(vol0->getValue( sample_pos ),
+                                vol1->getValue( sample_pos ),
+                                vol2->getValue( sample_pos ));
+
+                    }
+                    else
+                    {
+                        GEO_PrimVDB *vdb0 = (GEO_PrimVDB *)m_mean_vector_vol_prims[0];
+                        GEO_PrimVDB *vdb1 = (GEO_PrimVDB *)m_mean_vector_vol_prims[1];
+                        GEO_PrimVDB *vdb2 = (GEO_PrimVDB *)m_mean_vector_vol_prims[2];
+                        if( vdb0->getTupleSize( ) == 3 )
+                        {
+                            force = vdb0->getValueV3( sample_pos );
+                        }
+                        else
+                        {
+                            force.assign(vdb0->getValueF( sample_pos ),
+                                    vdb1->getValueF( sample_pos ),
+                                    vdb2->getValueF(sample_pos ));
+                        }
+                    }
+                }
+                break;
+            }
+        case GeoType::META :
+            {
+                // Quick before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                float den = SYSclamp( m_mballs_expr->density( sample_pos ), 0.0, 1.0 );
+                if( getFieldApply() == 2 || ( !getFieldApply() && den > 0 ) || ( getFieldApply() && den >= 0 )   ) // Only update mask if is inside
+                    eval_field = true;
+                else
+                    return true; // Leave, field doesn't need to be evaluated
+                if( m_invert)
+                    den = 1 - den;
+                mask = m_invert ? 1 - den : den;
+                if( m_force_ref.isValid() && mask )
+                {
+                    //float mballs_force[3] = {0, 0, 0};
+                    //m_mballs.computeAttribute( sample_pos, mballs_force, m_force_ref, 3 );
+                    m_mballs.computeAttribute( sample_pos, force.data(), m_force_ref, 3 );
+                    //force.assign( mballs_force[0], mballs_v[1], mballs_v[2] );
+                }
+                else
+                    return true;
+
+                break;
+            }
+        case GeoType::POLY :
+            {
+                // Polygons force field
+                float dist = 0;
+                UT_Vector3 colUVW( 0, 0, 0 );
+                const GEO_Primitive *colPrim = 0;
+                float colLift = 0;
+                if( ( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) ) && !getFieldApply() )
+                    return true;
+                bool is_inside = solveRayIsInside( sample_pos, m_intersect );
+                if( is_inside && getFieldApply() == 1 )
+                    return true;
+                else if( !is_inside && !getFieldApply() )
+                    return true;
+                if( m_force_ref.isValid() || getFieldScaleByDist() )
+                {
+                    solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
+                    if( getFieldScaleByDist() )
+                        mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
+                    if( m_force_ref.isValid() && colPrim && mask )
+                    {
+                        if( !evaluateAttribAtPrim( force, colPrim, colUVW, m_force_ref.getAttribute() ) )
+                            return false;
+                    }
+                }
+                break;
+            }
+        case GeoType::PTC :
+            {
+                // Point cloud force field
+                GA_Index idx = m_point_tree.findNearestIdx(sample_pos);
+                if( idx < 0 )
+                    return true;
+                //std::cout << "Closest point: " << idx << std::endl;
+                if( m_force_hnd.isValid() )
+                    force = m_force_hnd.get( m_pgdp->pointOffset(idx) );
+                else
+                    return true;
+                if( getFieldScaleByDist() )
+                {
+                    float dist = sample_pos.distance( m_pgdp->getPos3( m_pgdp->pointOffset(idx) ) );
+                    mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
+                }
+                break;
+
+
+            }
+    }
+
+    //
+    // Modify particle properties
+    //
+    properties.force += ( force + getFieldDirection() ) * mask * getFieldScale();
+    //std::cout << "Force mask: " << mask << std::endl;
+    //std::cout << "\tForce added to particle: " <<  ( force + getFieldDirection() ) * mask * getFieldScale() << std::endl;
+
+
+    return true;
+}
+
+bool 
+Field::solveAdvectField( ParticleProperties &properties )
+{
+    //std::cout << "Solve advect field for particle: " << properties.id << std::endl;
+    if( !isValid( ) )
+        return false;
+    if( m_type != Type::ADVECT ) // Only allow fields that calculates velocities
+        return false;
+    short inv = ( ( m_invert ) ? -1 : 1 ) * ( ( m_force_field_invert ) ? -1 : 1 );
+    float vol_val = 0;
+    UT_Vector3 vel(0.0, 0.0, 0.0);
+    UT_Vector3 sample_pos( properties.pos );
+    bool       need_to_check_inside = false;
+    // In fields that defines a closed surface this controls whether or not it
+    // needs to be evaluated.
+    bool       eval_field = false;
+    float      mask = 1;
+
+    //
+    // Sample velocity field
+    //
+    switch( m_geo_type )
+    {
+        case GeoType::SDF :
+            {
+                // SDF velocity field
+                // Quick check before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( m_mean_vol_prim )
+                {
+                    if( !m_mean_vol_is_vdb )
+                    {
+                        // Houdini Volume
+                        GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                        vol_val = vol->getValue( sample_pos ) * inv ;
+                    }
+                    else
+                    {
+                        // VDB volume
+                        GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                        vol_val = vdb->getValueF( sample_pos ) * inv ;
+                    }
+                    if( getFieldApply() == 2 || ( !getFieldApply() && vol_val < 0 ) || ( getFieldApply() && vol_val >= 0 )   ) // Only update mask if is inside
+                        eval_field = true;
+                    else
+                        return true; // Leave, field doesn't need to be evaluated
+                    if( eval_field && getFieldScaleByDist() )
+                        mask = SYSfit( SYSabs( vol_val ), 0, getFieldMaxDist(), 1, 0 );
+                }
+                else
+                    eval_field = true;
+
+                // Get vel volumes
+                if( eval_field && m_has_vector_vols && mask )
+                {
+                    if( !m_mean_vector_vol_is_vdb )
+                    {
+                        GEO_PrimVolume *vol0 = (GEO_PrimVolume *)m_mean_vector_vol_prims[0];
+                        GEO_PrimVolume *vol1 = (GEO_PrimVolume *)m_mean_vector_vol_prims[1];
+                        GEO_PrimVolume *vol2 = (GEO_PrimVolume *)m_mean_vector_vol_prims[2];
+                        vel.assign(vol0->getValue( sample_pos ),
+                                vol1->getValue( sample_pos ),
+                                vol2->getValue( sample_pos ));
+
+                    }
+                    else
+                    {
+                        GEO_PrimVDB *vdb0 = (GEO_PrimVDB *)m_mean_vector_vol_prims[0];
+                        GEO_PrimVDB *vdb1 = (GEO_PrimVDB *)m_mean_vector_vol_prims[1];
+                        GEO_PrimVDB *vdb2 = (GEO_PrimVDB *)m_mean_vector_vol_prims[2];
+                        if( vdb0->getTupleSize( ) == 3 )
+                        {
+                            vel = vdb0->getValueV3( sample_pos );
+                        }
+                        else
+                        {
+                            vel.assign(vdb0->getValueF( sample_pos ),
+                                    vdb1->getValueF( sample_pos ),
+                                    vdb2->getValueF(sample_pos ));
+                        }
+                    }
+                }
+
+                break;
+            }
+        case GeoType::FOG :
+            {
+                // FOG vel field
+                // Quick check before doing anything
+                //std::cout << "\tSample vel volumes" << std::endl;
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( m_mean_vol_prim )
+                {
+                    if( !m_mean_vol_is_vdb )
+                    {
+                        // Houdini Volume
+                        GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                        vol_val = vol->getValue( sample_pos ) * inv ;
+                    }
+                    else
+                    {
+                        // VDB volume
+                        GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                        vol_val = vdb->getValueF( sample_pos ) * inv ;
+                    }
+                    mask = vol_val;
+                }
+
+                // Get vel volumes
+                if( m_has_vector_vols && mask )
+                {
+                    if( !m_mean_vector_vol_is_vdb )
+                    {
+                        GEO_PrimVolume *vol0 = (GEO_PrimVolume *)m_mean_vector_vol_prims[0];
+                        GEO_PrimVolume *vol1 = (GEO_PrimVolume *)m_mean_vector_vol_prims[1];
+                        GEO_PrimVolume *vol2 = (GEO_PrimVolume *)m_mean_vector_vol_prims[2];
+                        vel.assign(vol0->getValue( sample_pos ),
+                                vol1->getValue( sample_pos ),
+                                vol2->getValue( sample_pos ));
+
+                    }
+                    else
+                    {
+                        GEO_PrimVDB *vdb0 = (GEO_PrimVDB *)m_mean_vector_vol_prims[0];
+                        GEO_PrimVDB *vdb1 = (GEO_PrimVDB *)m_mean_vector_vol_prims[1];
+                        GEO_PrimVDB *vdb2 = (GEO_PrimVDB *)m_mean_vector_vol_prims[2];
+                        if( vdb0->getTupleSize( ) == 3 )
+                        {
+                            vel = vdb0->getValueV3( sample_pos );
+                        }
+                        else
+                        {
+                            vel.assign(vdb0->getValueF( sample_pos ),
+                                    vdb1->getValueF( sample_pos ),
+                                    vdb2->getValueF(sample_pos ));
+                        }
+                    }
+                }
+                break;
+            }
+        case GeoType::META :
+            {
+                // Quick before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                float den = SYSclamp( m_mballs_expr->density( sample_pos ), 0.0, 1.0 );
+                if( getFieldApply() == 2 || ( !getFieldApply() && den > 0 ) || ( getFieldApply() && den >= 0 )   ) // Only update mask if is inside
+                    eval_field = true;
+                else
+                    return true; // Leave, field doesn't need to be evaluated
+                if( m_invert)
+                    den = 1 - den;
+                mask = m_invert ? 1 - den : den;
+                if( m_v_ref.isValid() && mask )
+                {
+                    //float mballs_vel[3] = {0, 0, 0};
+                    //m_mballs.computeAttribute( sample_pos, mballs_force, m_force_ref, 3 );
+                    m_mballs.computeAttribute( sample_pos, vel.data(), m_v_ref, 3 );
+                    //force.assign( mballs_force[0], mballs_v[1], mballs_v[2] );
+                }
+                else
+                    return true;
+
+                break;
+            }
+        case GeoType::POLY :
+            {
+                // Polygons advect field
+                float dist = 0;
+                UT_Vector3 colUVW( 0, 0, 0 );
+                const GEO_Primitive *colPrim = 0;
+                float colLift = 0;
+                if( ( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) ) && !getFieldApply() )
+                    return true;
+                bool is_inside = solveRayIsInside( sample_pos, m_intersect );
+                if( is_inside && getFieldApply() == 1 )
+                    return true;
+                else if( !is_inside && !getFieldApply() )
+                    return true;
+                if( m_v_ref.isValid() || getFieldScaleByDist() )
+                {
+                    solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
+                    if( getFieldScaleByDist() )
+                        mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
+                    if( m_v_ref.isValid() && colPrim && mask )
+                    {
+                        if( !evaluateAttribAtPrim( vel, colPrim, colUVW, m_v_ref.getAttribute() ) )
+                            return false;
+                    }
+                }
+                break;
+            }
+        case GeoType::PTC :
+            {
+                // Point cloud force field
+                GA_Index idx = m_point_tree.findNearestIdx(sample_pos);
+                if( idx < 0 )
+                    return true;
+                if( m_v_hnd.isValid() )
+                    vel = m_v_hnd.get( m_pgdp->pointOffset(idx) );
+                else
+                    return true;
+                if( getFieldScaleByDist() )
+                {
+                    float dist = sample_pos.distance( m_pgdp->getPos3( m_pgdp->pointOffset(idx) ) );
+                    mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
+                }
+                break;
+            }
+    }
+
+    //
+    // Modify particle properties
+    //
+    properties.vel += ( vel + getFieldDirection() ) * mask * getFieldScale();
+    //std::cout << "Vel mask: " << mask << std::endl;
+    //std::cout << "\tVel added to particle: " <<  ( vel + getFieldDirection() ) * mask * getFieldScale() << std::endl;
+
+
+    return true;
+}
+
+bool 
+Field::solveDragField( ParticleProperties &properties )
+{
+    //std::cout << "Solve drag field for particle: " << properties.id << std::endl;
+    if( !isValid( ) )
+        return false;
+    if( m_type != Type::DRAG ) // Only allow fields that calculates drag
+        return false;
+    short inv = ( ( m_invert ) ? -1 : 1 ) * ( ( m_force_field_invert ) ? -1 : 1 );
+    float vol_val = 0;
+    float drag = 0;
+    UT_Vector3 sample_pos( properties.pos );
+    bool       drag_from_field = false; // Whether or not drag value is sampled from field, or field just provide a mask
+    // In fields that defines a closed surface this controls whether or not it
+    // needs to be evaluated.
+    bool       eval_field = false;
+    float      mask = 1;
+
+    //
+    // Sample velocity field
+    //
+    switch( m_geo_type )
+    {
+        case GeoType::SDF :
+            {
+                // SDF velocity field
+                // Quick check before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( !m_mean_vol_prim )
+                    return false;
+                if( !m_mean_vol_is_vdb )
+                {
+                    // Houdini Volume
+                    GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                    vol_val = vol->getValue( sample_pos ) * inv ;
+                }
+                else
+                {
+                    // VDB volume
+                    GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                    vol_val = vdb->getValueF( sample_pos ) * inv ;
+                }
+                if( getFieldApply() == 2 || ( !getFieldApply() && vol_val < 0 ) || ( getFieldApply() && vol_val >= 0 )   ) // Only update mask if is inside
+                    eval_field = true;
+                else
+                    return true; // Leave, field doesn't need to be evaluated
+                if( eval_field && getFieldScaleByDist() )
+                    mask = SYSfit( SYSabs( vol_val ), 0, getFieldMaxDist(), 1, 0 );
+
+                drag = getFieldScale();
+
+                break;
+            }
+        case GeoType::FOG :
+            {
+                // FOG vel field
+                // Quick check before doing anything
+                //std::cout << "\tSample vel volumes" << std::endl;
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( !m_mean_vol_prim )
+                    return false;
+                if( !m_mean_vol_is_vdb )
+                {
+                    // Houdini Volume
+                    GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                    vol_val = vol->getValue( sample_pos ) * inv ;
+                }
+                else
+                {
+                    // VDB volume
+                    GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                    vol_val = vdb->getValueF( sample_pos ) * inv ;
+                }
+                drag = vol_val * getFieldScale();
+
+                break;
+            }
+        case GeoType::META :
+            {
+                // Quick before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                float den = SYSclamp( m_mballs_expr->density( sample_pos ), 0.0, 1.0 );
+                if( getFieldApply() == 2 || ( !getFieldApply() && den > 0 ) || ( getFieldApply() && den >= 0 )   ) // Only update mask if is inside
+                    eval_field = true;
+                else
+                    return true; // Leave, field doesn't need to be evaluated
+                if( m_invert)
+                    den = 1 - den;
+                mask = m_invert ? 1 - den : den;
+                if( m_drag_ref.isValid() && mask )
+                {
+                    //float mballs_vel[3] = {0, 0, 0};
+                    //m_mballs.computeAttribute( sample_pos, mballs_force, m_force_ref, 3 );
+                    m_mballs.computeAttribute( sample_pos, &drag, m_drag_ref, 1 );
+                    //force.assign( mballs_force[0], mballs_v[1], mballs_v[2] );
+                }
+                drag = m_drag_ref.isValid() ? drag * getFieldScale() : getFieldScale();
+
+                break;
+            }
+        case GeoType::POLY :
+            {
+                // Polygons advect field
+                float dist = 0;
+                UT_Vector3 colUVW( 0, 0, 0 );
+                const GEO_Primitive *colPrim = 0;
+                float colLift = 0;
+                if( ( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) ) && !getFieldApply() )
+                    return true;
+                bool is_inside = solveRayIsInside( sample_pos, m_intersect );
+                if( is_inside && getFieldApply() == 1 )
+                    return true;
+                else if( !is_inside && !getFieldApply() )
+                    return true;
+                if( m_drag_ref.isValid() || getFieldScaleByDist() )
+                {
+                    solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
+                    if( getFieldScaleByDist() )
+                        mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
+                    if( m_drag_ref.isValid() && colPrim && mask )
+                    {
+                        if( !evaluateAttribAtPrimF( drag, colPrim, colUVW, m_drag_ref.getAttribute() ) )
+                            return false;
+                    }
+                }
+                drag = m_drag_ref.isValid() ? drag * getFieldScale() : getFieldScale();
+                break;
+            }
+        case GeoType::PTC :
+            {
+                // Point cloud force field
+                GA_Index idx = m_point_tree.findNearestIdx(sample_pos);
+                if( idx < 0 )
+                    return true;
+                if( m_drag_hnd.isValid() )
+                    drag = m_drag_hnd.get( m_pgdp->pointOffset(idx) ) * getFieldScale();
+                else
+                    return true;
+                if( getFieldScaleByDist() )
+                {
+                    float dist = sample_pos.distance( m_pgdp->getPos3( m_pgdp->pointOffset(idx) ) );
+                    mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
+                }
+                break;
+            }
+    }
+
+    //
+    // Modify particle properties
+    //
+    properties.drag += drag * mask;
+    //std::cout << "Drag mask: " << mask << std::endl;
+    //std::cout << "\tDrag added to particle: " <<  drag * mask << std::endl;
+
+    return true;
+}
+
+bool 
+Field::solveKillField( ParticleProperties &properties )
+{
+    //std::cout << "Solve kill field for particle: " << properties.id << std::endl;
+    if( !isValid( ) )
+        return false;
+    if( m_type != Type::KILL ) // Only allow fields that calculates kill
+        return false;
+    short inv = ( ( m_invert ) ? -1 : 1 ) * ( ( m_force_field_invert ) ? -1 : 1 );
+    float vol_val = 0;
+    float kill = 0;
+    UT_Vector3 sample_pos( properties.pos );
+    bool       drag_from_field = false; // Whether or not drag value is sampled from field, or field just provide a mask
+    // In fields that defines a closed surface this controls whether or not it
+    // needs to be evaluated.
+    bool       eval_field = false;
+    float      mask = 1;
+
+    //
+    // Sample velocity field
+    //
+    switch( m_geo_type )
+    {
+        case GeoType::SDF :
+            {
+                // SDF kill field
+                // Quick check before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( !m_mean_vol_prim )
+                    return false;
+                if( !m_mean_vol_is_vdb )
+                {
+                    // Houdini Volume
+                    GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                    vol_val = vol->getValue( sample_pos ) * inv ;
+                }
+                else
+                {
+                    // VDB volume
+                    GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                    vol_val = vdb->getValueF( sample_pos ) * inv ;
+                }
+                if( getFieldApply() == 2 || ( !getFieldApply() && vol_val < 0 ) || ( getFieldApply() && vol_val >= 0 )   ) // Only update mask if is inside
+                    eval_field = true;
+                else
+                    return true; // Leave, field doesn't need to be evaluated
+                if( eval_field && getFieldScaleByDist() )
+                    mask = SYSfit( SYSabs( vol_val ), 0, getFieldMaxDist(), 1, 0 );
+
+                kill = getFieldScale();
+
+                break;
+            }
+        case GeoType::FOG :
+            {
+                // FOG kill field
+                // Quick check before doing anything
+                //std::cout << "\tSample kill volume" << std::endl;
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( !m_mean_vol_prim )
+                    return false;
+                if( !m_mean_vol_is_vdb )
+                {
+                    // Houdini Volume
+                    GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                    vol_val = vol->getValue( sample_pos ) * inv ;
+                }
+                else
+                {
+                    // VDB volume
+                    GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                    vol_val = vdb->getValueF( sample_pos ) * inv ;
+                }
+                kill = vol_val * getFieldScale();
+
+                break;
+            }
+        case GeoType::META :
+            {
+                // Quick before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                float den = SYSclamp( m_mballs_expr->density( sample_pos ), 0.0, 1.0 );
+                if( getFieldApply() == 2 || ( !getFieldApply() && den > 0 ) || ( getFieldApply() && den >= 0 )   ) // Only update mask if is inside
+                    eval_field = true;
+                else
+                    return true; // Leave, field doesn't need to be evaluated
+                if( m_invert)
+                    den = 1 - den;
+                mask = m_invert ? 1 - den : den;
+                if( m_kill_ref.isValid() && mask )
+                {
+                    //float mballs_vel[3] = {0, 0, 0};
+                    //m_mballs.computeAttribute( sample_pos, mballs_force, m_force_ref, 3 );
+                    m_mballs.computeAttribute( sample_pos, &kill, m_kill_ref, 1 );
+                    //force.assign( mballs_force[0], mballs_v[1], mballs_v[2] );
+                }
+                kill = m_kill_ref.isValid() ? kill * getFieldScale() : getFieldScale();
+
+                break;
+            }
+        case GeoType::POLY :
+            {
+                // Polygons kill field
+                float dist = 0;
+                UT_Vector3 colUVW( 0, 0, 0 );
+                const GEO_Primitive *colPrim = 0;
+                float colLift = 0;
+                if( ( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) ) && !getFieldApply() )
+                    return true;
+                bool is_inside = solveRayIsInside( sample_pos, m_intersect );
+                if( is_inside && getFieldApply() == 1 )
+                    return true;
+                else if( !is_inside && !getFieldApply() )
+                    return true;
+                if( m_kill_ref.isValid() || getFieldScaleByDist() )
+                {
+                    solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
+                    if( getFieldScaleByDist() )
+                        mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
+                    if( m_kill_ref.isValid() && colPrim && mask )
+                    {
+                        if( !evaluateAttribAtPrimF( kill, colPrim, colUVW, m_kill_ref.getAttribute() ) )
+                            return false;
+                    }
+                }
+                kill = m_kill_ref.isValid() ? kill * getFieldScale() : getFieldScale();
+                break;
+            }
+        case GeoType::PTC :
+            {
+                // Point cloud kill field
+                GA_Index idx = m_point_tree.findNearestIdx(sample_pos);
+                if( idx < 0 )
+                    return true;
+                if( m_kill_hnd.isValid() )
+                    kill = m_kill_hnd.get( m_pgdp->pointOffset(idx) ) * getFieldScale();
+                else
+                    return true;
+                if( getFieldScaleByDist() )
+                {
+                    float dist = sample_pos.distance( m_pgdp->getPos3( m_pgdp->pointOffset(idx) ) );
+                    mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
+                }
+                break;
+            }
+    }
+
+    //
+    // Modify particle properties
+    //
+    kill = SYSabs( kill );
+    if( !SYSequalZero( kill ) && kill < 0.99 )
+    {
+        // Apply kill as probability to mask particle as death
+        fpreal32 rnd = SYSfastRandom( m_seed );
+        //std::cout << "\tRandom: " <<  rnd << std::endl;
+        if( rnd < kill )
+        {
+            properties.state |= DEATH;
+            properties.state &= ~MOVING;
+        }
+    }
+    else if( kill >= 0.99 )
+    {
+        properties.state |= DEATH;
+        properties.state &= ~MOVING;
+
+    }
+    //properties.drag += drag * mask;
+    //std::cout << "\tKill probability: " <<  kill << std::endl;
+
+    return true;
+}
+
+bool 
+Field::solveDensityField( ParticleProperties &properties )
+{
+    //std::cout << "Solve density field for particle: " << properties.id << std::endl;
+    if( !isValid( ) )
+        return false;
+    if( m_type != Type::DENSITY ) // Only allow fields that calculates density gradients
+        return false;
+    short inv = ( ( m_invert ) ? -1 : 1 ) * ( ( m_force_field_invert ) ? -1 : 1 );
+    float vol_val = 0;
+    UT_Vector3 grad(0.0, 0.0, 0.0);
+    UT_Vector3 sample_pos( properties.pos );
+    float      mask = 1;
+
+    //
+    // Sample velocity field
+    //
+    switch( m_geo_type )
+    {
+        case GeoType::SDF :
+            {
+                // SDF velocity field
+                // Quick check before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( m_mean_vol_prim )
+                {
+                    if( !m_mean_vol_is_vdb )
+                    {
+                        // Houdini Volume
+                        GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                        grad = vol->getGradient( sample_pos ) * inv ;
+                        vol_val = vol->getValue( sample_pos ) * inv ;
+                    }
+                    else
+                    {
+                        // VDB volume
+                        GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                        grad = vdb->getGradient( sample_pos ) * inv ;
+                        vol_val = vdb->getValueF( sample_pos ) * inv ;
+                    }
+                    if( getFieldApply() == 2 || ( !getFieldApply() && vol_val < 0 ) || ( getFieldApply() && vol_val >= 0 )   ) // Only update mask if is inside
+                    {
+
+                    }
+                    else
+                        return true; // Leave, field doesn't need to be evaluated
+                    if( getFieldScaleByDist() )
+                        mask = SYSfit( SYSabs( vol_val ), 0, getFieldMaxDist(), 1, 0 );
+                }
+
+                break;
+            }
+        case GeoType::FOG :
+            {
+                // FOG vel field
+                // Quick check before doing anything
+                //std::cout << "\tSample vel volumes" << std::endl;
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                if( m_mean_vol_prim )
+                {
+                    if( !m_mean_vol_is_vdb )
+                    {
+                        // Houdini Volume
+                        GEO_PrimVolume *vol = (GEO_PrimVolume *)m_mean_vol_prim;
+                        grad = vol->getGradient( sample_pos ) * inv ;
+                        //vol_val = vol->getValue( sample_pos ) * inv ;
+                    }
+                    else
+                    {
+                        // VDB volume
+                        GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                        grad = vdb->getGradient( sample_pos ) * inv ;
+                        //vol_val = vdb->getValueF( sample_pos ) * inv ;
+                    }
+                    //mask = vol_val;
+                }
+
+                break;
+            }
+        case GeoType::META :
+            {
+                // Quick before doing anything
+                if( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) )
+                    return true;
+
+                float sample = m_mballs_expr->grad( sample_pos, grad );
+                if( m_invert)
+                    grad *= -1;
+
+                break;
+            }
+    }
+
+    //
+    // Modify particle properties
+    //
+    if( !m_field_advect_type )
+        properties.force += ( grad + getFieldDirection() ) * mask * getFieldScale();
+    else
+        properties.vel += ( grad + getFieldDirection() ) * mask * getFieldScale();
+    std::cout << "Vel mask: " << mask << std::endl;
+    std::cout << "\tAdvect added to particle: " <<  ( grad + getFieldDirection() ) * mask * getFieldScale() << std::endl;
+
+
+    return true;
+}
 
 bool 
 Field::isAuxiliaryGeoNeeded() const
@@ -2698,6 +4151,7 @@ Field::releaseField ( const unsigned sample, const bool force )
         m_pgdp = 0;
         if( m_intersect )
             m_intersect->init();
+        m_point_tree.clear();
     }
     if( m_pgdp_aux1_hnd.isValid( ) )
     {

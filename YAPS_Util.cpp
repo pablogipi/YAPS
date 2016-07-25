@@ -8,7 +8,7 @@
     *
     * Created:	    November 21, 2014 - 17:59 PM
     *
-    * Last Change: July 08, 2016 - 12:22 PM.
+    * Last Change: July 21, 2016 - 11:53 AM.
     *
  */
 
@@ -112,6 +112,63 @@ solveRayIsInside( const UT_Vector3 &pos, GU_RayIntersect *intersect )
     return false;
 }
 
+
+bool 
+evaluateAttribAtPrimF( float &val, const GEO_Primitive *prim, const UT_Vector3 &uvw, 
+            const GA_Attribute *attrib )
+{
+    if( !prim ) 
+        return false;
+    if( attrib->getStorageClass( ) != GA_STORECLASS_FLOAT
+            || attrib->getTupleSize( ) != 1 )
+    {
+        std::cout << "\tAttribute: " << attrib->getName() << std::endl;
+        std::cout << "\tStorage: " <<  int(attrib->getStorageClass( )) << ", Tuple size: " << attrib->getTupleSize( )<< std::endl;
+        return false;
+    }
+
+    // Get prim vertexes weights:
+    UT_Array< GA_Offset > vtxlist;
+    UT_FloatArray weightlist;
+    prim->computeInteriorPointWeights( vtxlist, weightlist, uvw.x(), uvw.y(), uvw.z() );
+
+    GA_ROHandleF hndl( attrib );
+    switch( attrib->getOwner( ) )
+    {
+        case GA_ATTRIB_PRIMITIVE:
+            {
+                val = hndl.get( prim->getMapOffset(  ) );
+                break;
+            }
+        case GA_ATTRIB_GLOBAL:
+            {
+
+                val = hndl.get( 0 );
+                break;
+            }
+        case GA_ATTRIB_POINT : case GA_ATTRIB_VERTEX :
+            {
+                // Loop across prim vertexes or points and interpolate values
+                val = 0;
+                bool isVertex =  attrib->getOwner( ) == GA_ATTRIB_VERTEX;
+                //cout << "Looking into prim: " << prim->getMapIndex() << endl;
+                for( int i = 0; i < vtxlist.entries( ); i++ )
+                {
+                    val += hndl.get( isVertex ? vtxlist(i) : prim->getParent( )->vertexPoint( vtxlist(i) ) ) *
+                        weightlist( i );
+                    //GA_Offset index = prim->getParent( )->pointIndex( prim->getParent( )->vertexPoint( vtxlist(i) ) );
+                    //UT_Vector3 myVal( hndl.get( isVertex ? vtxlist(i) : prim->getParent( )->vertexPoint( vtxlist(i) ) ) );
+                    //float myWeight = weightlist( i );
+                    //cout << "\tPoint " << index << " has vel " << myVal << " and weight " << myWeight << endl;
+                }
+                break;
+            }
+        default :
+            return false;
+    }
+
+    return true;
+}
 
 bool 
 evaluateAttribAtPrim( UT_Vector3 &val, const GEO_Primitive *prim, const UT_Vector3 &uvw, 

@@ -430,6 +430,10 @@ class SOP_YAPS : public SOP_Node
         static PRM_Item         m_fieldtype_menu_items[];
         static PRM_ChoiceList   m_fieldbehaviour_menu ;
         static PRM_Item         m_fieldbehaviour_menu_items[];
+        static PRM_ChoiceList   m_fieldapply_menu ;
+        static PRM_Item         m_fieldapply_menu_items[];
+        static PRM_ChoiceList   m_fieldadvecttype_menu ;
+        static PRM_Item         m_fieldadvecttype_menu_items[];
         static PRM_ChoiceList   m_fieldgrp_menu ;
         static PRM_ChoiceList   m_fieldvelgrp_menu ;
         // Help
@@ -447,7 +451,9 @@ class SOP_YAPS : public SOP_Node
 
         static const char       *m_enablefield_help, *m_fielduseinput_help, *m_fieldsoppath_help;
         static const char       *m_fieldtype_help, *m_fieldbehaviour_help, *m_fieldgrp_help;
-        static const char       *m_scalefield_help, *m_invertfield_help, *m_accuratefield_help;
+        static const char       *m_scalefield_help, *m_fielddir_help, *m_invertfield_help, *m_accuratefield_help;
+        static const char       *m_fieldapply_help, *m_fielddistscale_help, *m_fieldmaxdist_help;
+        static const char       *m_fieldscaleramp_help, *m_fieldadvecttype_help;
 
         static const char       *m_scalecolvel_help, *m_invertcollider_help, *m_accuratecollider_help;
         
@@ -476,6 +482,7 @@ class SOP_YAPS : public SOP_Node
         static PRM_Conditional  m_enableemit_disable, m_emitsoppath_disable, m_emitrandom_disable, m_emittypepoints_disable;
         static PRM_Conditional  m_enablecollider_disable, m_collidersoppath_disable, m_invertcollider_disable;
         static PRM_Conditional  m_enablefield_disable, m_fieldsoppath_disable, m_invertfield_disable;
+        static PRM_Conditional  m_fieldapply_disable, m_fieldmaxdist_disable, m_fieldscaleramp_disable;
         static PRM_Conditional  m_collisionbounce_disable;
         static PRM_Conditional  m_groundsize_disable, m_grounddiv_disable, m_domaindiv_disable;
         static PRM_Conditional  m_enableprevclr_disable, m_prevclrcustomattr_disable, m_prevclrramp_disable;
@@ -486,6 +493,7 @@ class SOP_YAPS : public SOP_Node
 
         // Spare data
         static PRM_SpareData    previewColorRampSpare;
+        static PRM_SpareData    scaleFieldRampSpare;
 
         // Values
         int                     m_start_prm, m_substeps_prm, m_seed_prm;
@@ -504,9 +512,11 @@ class SOP_YAPS : public SOP_Node
         UT_Array<fpreal32>      m_collisionroughness_prm, m_collisionbounciness_prm, m_collisionfriction_prm;
         UT_Array<fpreal32>      m_scalecolvel_prm;
         int                     m_nfields_prm;
-        UT_Array<int>           m_enablefield_prm, m_fielduseinput_prm, m_fieldtype_prm;
-        UT_Array<int>           m_accuratefield_prm, m_fieldbehaviour_prm, m_invertfield_prm;
-        UT_Array<fpreal32>      m_scalefield_prm;
+        UT_Array<int>           m_enablefield_prm, m_fielduseinput_prm, m_fieldtype_prm, m_fieldadvecttype_prm;
+        UT_Array<int>           m_accuratefield_prm, m_fieldbehaviour_prm, m_invertfield_prm, m_fieldapply_prm;
+        UT_Array<fpreal32>      m_scalefield_prm, m_fielddistscale_prm, m_fieldmaxdist_prm;
+        UT_Array<UT_Ramp>       m_fielddistscaleramp_prm;
+        UT_Array<UT_Vector3>    m_fielddir_prm;
         UT_Array<UT_String>     m_fieldsoppath_prm, m_fieldgrp_prm;
         int                     m_debug_prm, m_maxparticles_prm, m_enableguides_prm, m_groundsize_prm;
         int                     m_grounddiv_prm, m_domaindiv_prm, m_useground_prm, m_groundbehaviour_prm;
@@ -839,6 +849,57 @@ class SOP_YAPS : public SOP_Node
             * @return bool
          */
         bool addFields (OP_Context &context);
+
+        /**
+            * @brief Update all fields data for current sample time 
+            *
+            * @param start frame time context
+            * @param end frame end time context
+            * @param sample sample substep number.  Optional only used for
+            * accurate fields
+            * @param start_cur current sample start time context. Optional only used for
+            * accurate fields
+            * @param end_cur current sample end time context. Optional only used for
+            * accurate fields
+            * @param prev_cur current sample previous time context. Optional only used for
+            * accurate fields
+            *
+            * @return bool
+         */
+        bool updateFields (const OP_Context &start, const OP_Context &end, 
+                const uint sample=0, const OP_Context *start_cur=0, 
+                const OP_Context *end_cur=0, const OP_Context *prev_cur=0);
+
+        /**
+            * @brief Update field data, cooking fields at certain
+            * contexts. 
+            *
+            * Analise field geometry and update data structures.
+            * This is needed to actually use the field in the simulation.
+            * This version of the function allows to update details at certain
+            * contexts/times.
+            * At the moment only polygons fields requires loading details at
+            * start and end of current sampling.
+            * Geometry update will only be done if field is time dependent and
+            * if sample is greater than 0, field needs to be set as accurate.
+            *
+            * @param index index of collider to update
+            * @param start frame time context
+            * @param end frame end time context
+            * @param sample sample substep number.  Optional only used for
+            * accurate fields
+            * @param start_cur current sample start time context. Optional only used for
+            * accurate fields
+            * @param end_cur current sample end time context. Optional only used for
+            * accurate fields
+            * @param prev_cur current sample previous time context. Optional only used for
+            * accurate fields
+            *
+            * @return bool
+         */
+        bool updateField ( const uint index, const OP_Context &start, const OP_Context &end,
+                const uint sample=0, const OP_Context *start_cur=0, 
+                const OP_Context *end_cur=0, const OP_Context *prev_cur=0 );
 
         /**
             * @brief Update field data 

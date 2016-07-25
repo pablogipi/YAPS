@@ -4,7 +4,7 @@
     *
     * Created:	    November 21, 2014 - 17:58 PM
     *
-    * Last Change: October 27, 2015 - 00:11 am.
+    * Last Change: July 21, 2016 - 11:53 AM.
     *
  */
 
@@ -143,7 +143,25 @@ extern "C"
     bool solveRayIsInside( const UT_Vector3 &pos, GU_RayIntersect *intersect );
 
     /**
-        * @brief Evaluate an attribute inside a primitive.
+        * @brief Evaluate a float attribute inside a primitive.
+        *
+        * Interpolate a point or vertex attribute across all points/vertexes
+        * in the primitive.
+        * If the attribute is a primitive or detail the value for the prim or
+        * object will be returned.
+        *
+        * @param val final attribute value
+        * @param prim primitive to evaluate
+        * @param uvw position inside primitive domaim.
+        * @param attrib attribute to evaluate
+        *
+        * @return true is attribute could be evaluated correctly.
+     */
+    bool evaluateAttribAtPrimF( float &val, const GEO_Primitive *prim, const UT_Vector3 &uvw, 
+            const GA_Attribute *attrib );
+
+    /**
+        * @brief Evaluate a vector attribute inside a primitive.
         *
         * Interpolate a point or vertex attribute across all points/vertexes
         * in the primitive.

@@ -16,7 +16,7 @@
     *
     * Created:	    July 04, 2014 - 11:04 AM
     *
-    * Last Change: July 08, 2016 - 18:48 PM.
+    * Last Change: July 22, 2016 - 18:14 PM.
                         m_intersect->init();
     *
  */
@@ -81,14 +81,14 @@ newSopOperator(OP_OperatorTable *table)
                 1,	// Min required sources
                 3,	// Maximum sources
                 0));
-    const char *version =  "0.17";
+    const char *version =  "0.2.5";
     std::cout << std::endl << std::endl << "YAPS version: " << version << std::endl;
     std::cout << "Compiled on: " << BUILDSTAMP << std::endl;
 }
 
 // Version
-const char  *SOP_YAPS::m_version      = "0.2";
-const char  *SOP_YAPS::m_labelversion = "YAPS 0.2";
+const char  *SOP_YAPS::m_version      = "0.2.5";
+const char  *SOP_YAPS::m_labelversion = "YAPS 0.2.5";
 
 //
 // Parameters names
@@ -149,16 +149,22 @@ SOP_YAPS::m_colliders_names[] = {
 // Fields tab
 PRM_Name 
 SOP_YAPS::m_fields_names[] = {
-    PRM_Name("fields",           "Fields"),
-    PRM_Name("enablefield_#",    "Enable Field"),
-    PRM_Name("fielduseinput_#",  "Use Third Input"),
-    PRM_Name("fieldsoppath_#",   "Field SOP"),
-    PRM_Name("fieldtype_#",      "Field Type"),
-    PRM_Name("fieldbehaviour_#", "Field Behaviour"),
-    PRM_Name("fieldgrp_#",       "Field Group"),
-    PRM_Name("scalefield_#",      "Scale Field"),
+    PRM_Name("fields",            "Fields"),
+    PRM_Name("enablefield_#",     "Enable Field"),
+    PRM_Name("fielduseinput_#",   "Use Third Input"),
+    PRM_Name("fieldsoppath_#",    "Field SOP"),
+    PRM_Name("fieldtype_#",       "Field Type"),
+    PRM_Name("fieldbehaviour_#",  "Field Behaviour"),
+    PRM_Name("fieldgrp_#",        "Field Source Group"),
+    PRM_Name("scalefield_#",      "Scale"),
+    PRM_Name("fielddir_#",        "Add Directional"),
+    PRM_Name("fieldadvecttype_#", "Advection Type"),
+    PRM_Name("fieldapply_#",      "Apply Field To"),
+    PRM_Name("fielddistscale_#",  "Distance Scale"),
+    PRM_Name("fieldmaxdist_#",    "Max Scale Distance"),
+    PRM_Name("fieldscaleramp_#",  "Distance Scale Ramp"),
     PRM_Name("invertfield_#",     "Invert"),
-    PRM_Name("accuratefield_#",  "Accurate Field")
+    PRM_Name("accuratefield_#",   "Accurate Field")
 };
 
 // Simulation tab
@@ -432,16 +438,40 @@ SOP_YAPS::m_fieldtype_menu = PRM_ChoiceList((PRM_ChoiceListType)
 // Field behaviour
 PRM_Item
 SOP_YAPS::m_fieldbehaviour_menu_items[] = {
-    PRM_Item("0",   "Force (TODO)"),
-    PRM_Item("1",   "Advect (TODO)"),
-    PRM_Item("2",   "Drag (TODO)"),
-    PRM_Item("3",   "Kill (TODO)"),
-    PRM_Item("4",   "Target (TODO)"),
+    PRM_Item("0",   "Force"),
+    PRM_Item("1",   "Advect"),
+    PRM_Item("2",   "Drag"),
+    PRM_Item("3",   "Kill"),
+    PRM_Item("4",   "Density"),
+    PRM_Item("5",   "Target"),
     PRM_Item(0),
 };
 PRM_ChoiceList
 SOP_YAPS::m_fieldbehaviour_menu = PRM_ChoiceList((PRM_ChoiceListType)
         (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_fieldbehaviour_menu_items);
+
+// Field apply to
+PRM_Item
+SOP_YAPS::m_fieldapply_menu_items[] = {
+    PRM_Item("0",   "Affect Only Inside"),
+    PRM_Item("1",   "Affect Only Outside"),
+    PRM_Item("2",   "Affect Always "),
+    PRM_Item(0),
+};
+PRM_ChoiceList
+SOP_YAPS::m_fieldapply_menu = PRM_ChoiceList((PRM_ChoiceListType)
+        (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_fieldapply_menu_items);
+
+// Field advect type
+PRM_Item
+SOP_YAPS::m_fieldadvecttype_menu_items[] = {
+    PRM_Item("0",   "Affect Forces"),
+    PRM_Item("1",   "Affect Velocity"),
+    PRM_Item(0),
+};
+PRM_ChoiceList
+SOP_YAPS::m_fieldadvecttype_menu = PRM_ChoiceList((PRM_ChoiceListType)
+        (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_fieldadvecttype_menu_items);
 
 // Preview color attr
 PRM_Item
@@ -878,6 +908,7 @@ SOP_YAPS::m_fieldvelgrp_menu ((PRM_ChoiceListType)(PRM_CHOICELIST_TOGGLE),
 //
 // Top layer
 const char  *SOP_YAPS::m_start_help                 = "Set simulation start frame. Sim will be rest at this frame";
+
 // Emitters tab
     const char  *SOP_YAPS::m_enableemitter_help         = "Enable particle emission from this emitter";
     const char  *SOP_YAPS::m_emituseinput_help          = "Use first input as source for this emitter";
@@ -896,6 +927,7 @@ const char  *SOP_YAPS::m_start_help                 = "Set simulation start fram
     const char  *SOP_YAPS::m_inheritattribs_help        = "Attributes to be inherited by emitted particles";
     const char  *SOP_YAPS::m_inheritgroups_help         = "Groups to be inherited by emitted particles";
     const char  *SOP_YAPS::m_accurateemit_help          = "Sample emitter geometry at subsamples. More accurate emission, useful for fast moving emission points.";
+
 // Colliders tab
     const char  *SOP_YAPS::m_enablecollider_help      = "Enable particle collisions with this geometry";
     const char  *SOP_YAPS::m_collideruseinput_help    = "Collision geo use second input from the node";
@@ -912,6 +944,7 @@ const char  *SOP_YAPS::m_start_help                 = "Set simulation start fram
     const char  *SOP_YAPS::m_scalecolvel_help         = "Scale collision object velocity";
     const char  *SOP_YAPS::m_invertcollider_help      = "Invert collision field values. For SDF invert sign, for density or metaball fields use the complement of the density value,";
     const char  *SOP_YAPS::m_accuratecollider_help    = "Sample collision geometry at subsamples. More accurate collision, useful for fast moving collision objects. Only polygons can be interpolated correctly.";
+
 // Fields tab
     const char  *SOP_YAPS::m_enablefield_help      = "Use this field in the simulation";
     const char  *SOP_YAPS::m_fielduseinput_help    = "Field geo use third input from the node";
@@ -920,8 +953,15 @@ const char  *SOP_YAPS::m_start_help                 = "Set simulation start fram
     const char  *SOP_YAPS::m_fieldbehaviour_help  = "Field behaviour, how this field affects the simulation";
     const char  *SOP_YAPS::m_fieldgrp_help        = "Use a group of primitives rather than the whole geometry.";
     const char  *SOP_YAPS::m_scalefield_help        = "Scale field effect";
+    const char  *SOP_YAPS::m_fielddir_help        = "Field directional effect, add force or velocity";
+    const char  *SOP_YAPS::m_fieldapply_help        = "When field gemetry defines a closed surface, whether or not fiels is apply inside, outside or alway";
+    const char  *SOP_YAPS::m_fielddistscale_help        = "If field geo defines a closed surface, whether or not apply a scale based on distance";
+    const char  *SOP_YAPS::m_fieldmaxdist_help        = "If field geo defines a closed surface, maximum distance when using scale by distance";
+    const char  *SOP_YAPS::m_fieldscaleramp_help        = "If field geo defines a closed surface, remap scale based on distance";
+    const char  *SOP_YAPS::m_fieldadvecttype_help        = "Choose type of advection, affect force or velocity.";
     const char  *SOP_YAPS::m_invertfield_help        = "Invert field effect";
     const char  *SOP_YAPS::m_accuratefield_help        = "Invert field effect";
+
 // Simulation tab
     const char  *SOP_YAPS::m_gravity_help               = "Simulation world gravity acceleration";
     const char  *SOP_YAPS::m_useground_help             = "Enable generic ground collider";
@@ -944,6 +984,7 @@ const char  *SOP_YAPS::m_start_help                 = "Set simulation start fram
     const char  *SOP_YAPS::m_domainroughness_help       = "Simulates small imperfections in ground surface. Adding randomness to bounces directions. This values is a variance in degrees.";
     const char  *SOP_YAPS::m_domainbounciness_help      = "Amount of energy accumulated after collision with domain";
     const char  *SOP_YAPS::m_domainfriction_help        = "Friction between particles and the domain. This is a force against the particle motion and the collision normal";
+
 // Attributes tab
     const char  *SOP_YAPS::m_stateattrs_help            = "Create boolean attributes that represents different particle states. Explodes pstate bitmask";
     const char  *SOP_YAPS::m_collisionattrs_help        = "Attributes with information about collision suffered by the particle, see help to know more about what information is saved";
@@ -953,6 +994,7 @@ const char  *SOP_YAPS::m_start_help                 = "Set simulation start fram
         const char  *SOP_YAPS::m_emittersgrp_help       = "Create groups for every emitter";
         const char  *SOP_YAPS::m_emittersgrpprefix_help = "Prefix fro emitters groups names";
     // CVEX tab
+
 // Solver tab
     const char  *SOP_YAPS::m_substeps_help              = "Simulation steps per frame. More than 1 will perform oversampling, more samples per frame";
     const char  *SOP_YAPS::m_seed_help                  = "Set seed for simulation. Change it to get variations for the same sim";
@@ -968,6 +1010,7 @@ const char  *SOP_YAPS::m_start_help                 = "Set simulation start fram
     const char  *SOP_YAPS::m_outputoutliner_help        = "Output simulation outliner info to the terminal";
     const char  *SOP_YAPS::m_showoutliner_help          = "Show a window with simulation outliner info ";
     const char  *SOP_YAPS::m_outputprofile_help         = "Output simulation profile info to the terminal. It will DISABLE multi threading";
+
 // Visualization tab
     const char  *SOP_YAPS::m_enableguides_help          = "Enable guides geometry, like particles bbox, ground, domain, colliders and fields, etc ...";
     const char  *SOP_YAPS::m_groundsize_help            = "Ground collider preview size";
@@ -1009,6 +1052,9 @@ PRM_Conditional     SOP_YAPS::m_invertcollider_disable("{ enablecollider_# == 0 
 PRM_Conditional     SOP_YAPS::m_enablefield_disable("{ enablefield_# == 0 }");
 PRM_Conditional     SOP_YAPS::m_fieldsoppath_disable("{ enablefield_# == 0 } { fielduseinput_# == 1 }");
 PRM_Conditional     SOP_YAPS::m_invertfield_disable("{ enablefield_# == 0 } { fieldtype_# > 2 }");
+PRM_Conditional     SOP_YAPS::m_fieldapply_disable("{ enablefield_# == 0 } { fieldtype_# == 2 }");
+PRM_Conditional     SOP_YAPS::m_fieldmaxdist_disable("{ enablefield_# == 0 } { fielddistscale_# == 0 }");
+PRM_Conditional     SOP_YAPS::m_fieldscaleramp_disable("{ enablefield_# == 0 } { fielddistscale_# == 0 }");
 
 //
 // Parameters spare data
@@ -1021,6 +1067,11 @@ SOP_YAPS::previewColorRampSpare(PRM_SpareArgs()
             "2pos ( 1 ) 2c ( 1 1 1 ) 2interp "
             "( linear )"));
 
+PRM_SpareData 
+SOP_YAPS::scaleFieldRampSpare(PRM_SpareArgs()
+        << PRM_SpareToken("rampshowcontrolsdefault", "0")
+        << PRM_SpareToken("rampfloatdefault", "1pos ( 0 ) 1value ( 1 ) 1interp ( linear ) "
+            "2pos ( 1 ) 2value ( 0 ) 2interp ( linear )"));
 //
 // Parameters definitions
 //
@@ -1084,8 +1135,15 @@ SOP_YAPS::m_field_parms[] =
     PRM_Template(PRM_ORD_E, 1, &m_fields_names[5], PRMzeroDefaults, &m_fieldbehaviour_menu, 0, 0, 0, 1, m_fieldbehaviour_help, &m_enablefield_disable), // Field Behaviour
     PRM_Template(PRM_STRING, 1, &m_fields_names[6], PRMzeroDefaults, &m_fieldgrp_menu , 0, 0, 0, 1, m_fieldgrp_help, &m_enablefield_disable), // Field Group
     PRM_Template(PRM_FLT, 1, &m_fields_names[7],  PRMoneDefaults, 0, &PRMrolloffRange, 0, 0, 1, m_scalefield_help, &m_enablefield_disable), // Field scale
-    PRM_Template(PRM_TOGGLE_E, 1, &m_fields_names[8], PRMzeroDefaults, 0, 0, 0, 0, 1, m_invertfield_help, &m_enablefield_disable), // Invert field
-    PRM_Template(PRM_TOGGLE_E, 1, &m_fields_names[9], PRMzeroDefaults, 0, 0, 0, 0, 1, m_accuratefield_help, &m_enablefield_disable), // Accurate field
+    PRM_Template(PRM_XYZ, 3, &m_fields_names[8],  m_zeroVectorDefaults, 0, 0, 0, 0, 1, m_fielddir_help, &m_enablefield_disable), // Field directional
+    PRM_Template(PRM_INT_E, 1, &m_fields_names[9], PRMzeroDefaults, &m_fieldadvecttype_menu, 0, 0, 0, 1, m_fieldadvecttype_help, &m_enablefield_disable), // Field advect type
+    PRM_Template(PRM_INT_E, 1, &m_fields_names[10], PRMzeroDefaults, &m_fieldapply_menu, 0, 0, 0, 1, m_fieldapply_help, &m_fieldapply_disable), // Apply field to
+    PRM_Template(PRM_TOGGLE_E, 1, &m_fields_names[11], PRMzeroDefaults, 0, 0, 0, 0, 1, m_fielddistscale_help, &m_enablefield_disable), // Scale field by distance
+    PRM_Template(PRM_FLT, 1, &m_fields_names[12],  PRMoneDefaults, 0, &PRMrolloffRange, 0, 0, 1, m_fieldmaxdist_help, &m_fieldmaxdist_disable), // Scale by dist maximum distance
+    PRM_Template(PRM_MULTITYPE_RAMP_FLT, NULL, 1, &m_fields_names[13], PRMtwoDefaults, 0, 
+            &scaleFieldRampSpare, m_fieldscaleramp_help, &m_fieldscaleramp_disable), // Distance scale ramp
+    PRM_Template(PRM_TOGGLE_E, 1, &m_fields_names[14], PRMzeroDefaults, 0, 0, 0, 0, 1, m_invertfield_help, &m_enablefield_disable), // Invert field
+    PRM_Template(PRM_TOGGLE_E, 1, &m_fields_names[15], PRMzeroDefaults, 0, 0, 0, 0, 1, m_accuratefield_help, &m_enablefield_disable), // Accurate field
 
     PRM_Template()
 };
@@ -1146,8 +1204,8 @@ SOP_YAPS::myTemplateList[] = {
         PRM_Template(PRM_INT,           1, &m_solver_names[1],  PRMzeroDefaults, 0, 0,0, 0, 1, m_seed_help, 0), // Seed
         PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[2], PRMzeroDefaults, 0, 0, 0, 0, 1, m_ignoremass_help, 0), // Ignore mass
         PRM_Template(PRM_FLT,           1, &m_solver_names[3], PRMoneDefaults, 0, &PRMexpRange, 0, 0, 1, m_mass_help, &m_mass_disable), // Mass
-        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[4], PRMoneDefaults, 0, 0, 0, 0, 1, m_ignoredrag_help, 0), // Ignore drag
-        PRM_Template(PRM_FLT,           1, &m_solver_names[5], PRMpointOneDefaults, 0, &PRMtoleranceRange, 0, 0, 1, m_drag_help, &m_drag_disable), // Drag
+        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[4], PRMzeroDefaults, 0, 0, 0, 0, 1, m_ignoredrag_help, 0), // Ignore drag
+        PRM_Template(PRM_FLT,           1, &m_solver_names[5], PRMzeroDefaults, 0, &PRMtoleranceRange, 0, 0, 1, m_drag_help, &m_drag_disable), // Drag
         PRM_Template(PRM_FLT,           1, &m_solver_names[6],  PRMpointOneDefaults,  0, &PRMtoleranceRange, 0, 0, 1, m_goalvel_help, 0), // Goal velocity
         PRM_Template(PRM_INT,           1, &m_solver_names[7],  PRMzeroDefaults,  0, &m_maxparticles_range, 0, 0, 1, m_maxparticles_help, 0), // Max # of particles
         PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[8], PRMzeroDefaults, 0, 0, 0, 0, 1, m_createpartprim_help, 0), // Create particle system primitive
@@ -1615,6 +1673,18 @@ SOP_YAPS::processParticle(const GA_Offset ptOffset, const UT_JobInfo *info)
     updateParticleProperties(properties, ptOffset);
 
     //
+    // Check for fields that modifies particle state
+    //
+    for( int i = 0; i < m_fields.entries(); i++ )
+    {
+        if( !m_fields( i )->isEnable() || !m_fields( i )->isStateField() || 
+                SYSequalZero( m_fields( i )->getFieldScale() ) )
+            continue;
+        m_fields( i )->solveField( properties );
+    }
+    
+
+    //
     // Age, life and death
     //
     if (properties.age >= properties.life)
@@ -1642,15 +1712,27 @@ SOP_YAPS::processParticle(const GA_Offset ptOffset, const UT_JobInfo *info)
         //
         // Gravity is special, it parameter value represent the
         // acceleration directly. It is update in initTimeStep().
-        //properties.force.assign(m_gravity_prm[0], m_gravity_prm[1], m_gravity_prm[2]);
         if( m_outputprofile_prm )
             m_timer.resumeTimer( "Update particles forces" );
 
-        properties.vel -= m_goalvel_prm;
-        properties.vel += m_gravity + ( m_tinc * (properties.force / properties.mass) ); 
-        if(!m_ignoredrag_prm)
+        properties.vel -= m_goalvel_prm; // remove to goal vel
+
+        // Check fields that modifies any of the next properties:
+        // vel
+        // force
+        // drag
+        for( int i = 0; i < m_fields.entries(); i++ )
+        {
+            if( !m_fields( i )->isEnable() || !m_fields( i )->isMotionField() || 
+                    SYSequalZero( m_fields( i )->getFieldScale() ) )
+                continue;
+            m_fields( i )->solveField( properties );
+        }
+
+        properties.vel += m_gravity + ( m_tinc * (properties.force / properties.mass) ); // Forces
+        if(!m_ignoredrag_prm && properties.drag) // Drag
             properties.vel *= SYSexp(-(properties.drag / properties.mass) * m_tinc);
-        properties.vel += m_goalvel_prm;
+        properties.vel += m_goalvel_prm; // Add goal vel
 
         if( m_outputprofile_prm )
             m_timer.stopTimer( "Update particles forces" );
@@ -1690,7 +1772,7 @@ SOP_YAPS::processParticle(const GA_Offset ptOffset, const UT_JobInfo *info)
             {
                 if( !m_colliders( i )->isEnable() )
                     continue;
-                if(  m_colliders( i )->solveFieldCollision( properties ) )
+                if(  m_colliders( i )->solveField( properties ) )
                 {
                     hasCollided = true;
                     break;
@@ -2159,7 +2241,11 @@ SOP_YAPS::cookMySop(OP_Context &context)
                 {
                     return error();
                 }
-                // TODO: Update fields
+                if( !updateFields( start_context, end_context, sample, &start_cur_context, 
+                            &end_cur_context, &prev_cur_context ) )
+                {
+                    return error();
+                }
 
                 //
                 // Simulation step
@@ -2453,26 +2539,43 @@ SOP_YAPS::updateParametersValues (double now)
         }
     // Fields
         m_nfields_prm  = evalInt("fields", 0, 0);
-        m_enablefield_prm.clear(); m_enablefield_prm.setCapacity(m_nfields_prm);
-        m_fielduseinput_prm.clear(); m_fielduseinput_prm.setCapacity(m_nfields_prm);
-        m_fieldtype_prm.clear(); m_fieldtype_prm.setCapacity(m_nfields_prm);
-        m_fieldbehaviour_prm.clear(); m_fieldbehaviour_prm.setCapacity(m_nfields_prm);
-        m_fieldsoppath_prm.clear(); m_fieldsoppath_prm.setCapacity(m_nfields_prm);
-        m_fieldgrp_prm.clear(); m_fieldgrp_prm.setCapacity(m_nfields_prm);
-        m_scalefield_prm.clear(); m_scalefield_prm.setCapacity(m_nfields_prm);
-        m_invertfield_prm.clear(); m_invertfield_prm.setCapacity(m_nfields_prm);
-        m_accuratefield_prm.clear(); m_accuratefield_prm.setCapacity(m_nfields_prm);
+        m_enablefield_prm.clear(); m_enablefield_prm.bumpSize(m_nfields_prm);
+        m_fielduseinput_prm.clear(); m_fielduseinput_prm.bumpSize(m_nfields_prm);
+        m_fieldtype_prm.clear(); m_fieldtype_prm.bumpSize(m_nfields_prm);
+        m_fieldbehaviour_prm.clear(); m_fieldbehaviour_prm.bumpSize(m_nfields_prm);
+        m_fieldsoppath_prm.clear(); m_fieldsoppath_prm.bumpSize(m_nfields_prm);
+        m_fieldgrp_prm.clear(); m_fieldgrp_prm.bumpSize(m_nfields_prm);
+        m_scalefield_prm.clear(); m_scalefield_prm.bumpSize(m_nfields_prm);
+        m_fielddir_prm.clear(); m_fielddir_prm.bumpSize(m_nfields_prm);
+        m_scalefield_prm.clear(); m_scalefield_prm.bumpSize(m_nfields_prm);
+        m_fieldadvecttype_prm.clear(); m_fieldadvecttype_prm.bumpSize(m_nfields_prm);
+        m_fieldapply_prm.clear(); m_fieldapply_prm.bumpSize(m_nfields_prm);
+        m_fielddistscale_prm.clear(); m_fielddistscale_prm.bumpSize(m_nfields_prm);
+        m_fieldmaxdist_prm.clear(); m_fieldmaxdist_prm.bumpSize(m_nfields_prm);
+        m_fielddistscaleramp_prm.clear(); m_fielddistscaleramp_prm.bumpSize(m_nfields_prm);
+        m_invertfield_prm.clear(); m_invertfield_prm.bumpSize(m_nfields_prm);
+        m_accuratefield_prm.clear(); m_accuratefield_prm.bumpSize(m_nfields_prm);
         for(int i = 1; i <= m_nfields_prm; i++)
         {
             m_enablefield_prm.insert(evalIntInst("enablefield_#", &i, 0, now), i-1);
             m_fielduseinput_prm.insert(evalIntInst("fielduseinput_#", &i, 0, 0), i-1);
-            //multi_parm_string_val = m_fieldsoppath_prm(i-1).buffer();
-            //evalStringInst("fieldsoppath_#", &i, m_fieldsoppath_prm(i-1) , 0, 0);
-            //multi_parm_string_val = m_fieldgrp_prm(i-1).buffer();
-            //evalStringInst("fieldgrp_#", &i, m_fieldgrp_prm(i-1) , 0, 0);
+            evalStringInst("fieldsoppath_#", &i, m_fieldsoppath_prm(i-1) , 0, 0);
+            evalStringInst("fieldgrp_#", &i, m_fieldgrp_prm(i-1) , 0, 0);
             m_fieldtype_prm.insert(evalIntInst("fieldtype_#", &i, 0, 0), i-1);
             m_fieldbehaviour_prm.insert(evalIntInst("fieldbehaviour_#", &i, 0, 0), i-1);
             m_scalefield_prm.insert(evalFloatInst("scalefield_#", &i, 0, now), i-1);
+            m_fielddir_prm.insert(UT_Vector3(
+                        evalFloatInst("fielddir_#", &i, 0, now),
+                        evalFloatInst("fielddir_#", &i, 1, now),
+                        evalFloatInst("fielddir_#", &i, 2, now)
+                        ), i-1);
+            m_fieldadvecttype_prm.insert(evalIntInst("fieldadvecttype_#", &i, 0, 0), i-1);
+            m_fieldapply_prm.insert(evalFloatInst("fieldapply_#", &i, 0, 0), i-1);
+            m_fielddistscale_prm.insert(evalFloatInst("fielddistscale_#", &i, 0, 0), i-1);
+            m_fieldmaxdist_prm.insert(evalFloatInst("fieldmaxdist_#", &i, 0, now), i-1);
+            // FIXME: Cant get ramp in multiaprm block working so far.
+            //updateRampFromMultiParm(now, getParm("fielddistscaleramp_#"), m_fielddistscaleramp_prm(i-1));
+            //updateRampFromMultiParm(now, *getParmPtrInst("fielddistscaleramp_#", &i), m_fielddistscaleramp_prm(i-1));
             m_invertfield_prm.insert(evalIntInst("invertfield_#", &i, 0, 0), i-1);
             m_accuratefield_prm.insert(evalIntInst("accuratefield_#", &i, 0, 0), i-1);
         }
@@ -3944,7 +4047,6 @@ SOP_YAPS::updateCollider( const uint index, const OP_Context &start, const OP_Co
             }
             else
             {
-                std::cout << "Refesh collider detail" << std::endl;
                 if (!m_colliders( index )->refreshGdpFromSOP( end, true, &start ))
                 {
                     addError( SOP_ERR_INVALID_SRC, "" );
@@ -4091,6 +4193,9 @@ SOP_YAPS::addFields (OP_Context &context)
                 field_type = Type::KILL;
                 break;
             case 4:
+                field_type = Type::DENSITY;
+                break;
+            case 5:
                 field_type = Type::TARGET;
                 break;
         }
@@ -4141,6 +4246,45 @@ SOP_YAPS::addFields (OP_Context &context)
 }
 
 bool 
+SOP_YAPS::updateFields (const OP_Context &start, const OP_Context &end, 
+                const uint sample, const OP_Context *start_cur, 
+                const OP_Context *end_cur, const OP_Context *prev_cur)
+{
+    UT_String err;
+    if(m_debug_prm > 1)
+        std::cout << "\t- Updating fields ..." << std::endl;
+    if( m_outputprofile_prm )
+        m_timer.addTiming("Update fields");
+    for(int i = 0; i < m_fields.entries(); i++)
+    {
+        err.sprintf("Field %d ", i);
+        if(!(m_fields( i )->isEnable(  ) && m_enablefield_prm(i)))
+            continue;
+
+        if( !m_fields( i )->isValid() )
+        {
+            UT_String path;
+            m_fields( i )->getSOPNode()->getFullPath(path); 
+            err += "from ";
+            err += path;
+            err += "\nAre volumes named correctly? Is collision geometry being cooked correctly";
+            addWarning( SOP_ERR_INVALID_SRC, err.buffer() );
+            continue;
+        }
+
+        // Update collider
+        if( !updateField( i, start, end, sample, start_cur, end_cur, prev_cur ) )
+            return false;
+    }
+
+    if( m_outputprofile_prm )
+        m_timer.stopTimer("Update fields");
+
+    return true;
+}
+
+
+bool 
 SOP_YAPS::updateField (const uint index, const GU_Detail *fieldGdp)
 {
     if( m_debug_prm > 2 )
@@ -4156,6 +4300,105 @@ SOP_YAPS::updateField (const uint index, const GU_Detail *fieldGdp)
         m_fields( index )->bind( fieldGdp );
 
     m_fields( index )->setEnable( m_enablefield_prm( index ) );
+
+    return true;
+}
+
+bool 
+SOP_YAPS::updateField( const uint index, const OP_Context &start, const OP_Context &end,
+                const uint sample, const OP_Context *start_cur, 
+                const OP_Context *end_cur, const OP_Context *prev_cur )
+{
+    if( m_debug_prm > 2 )
+        std::cout << "\t\t- Update field " << index << std::endl;
+
+
+    OP_Context   start_cur_ctx( start ); /// Sample start time context
+    OP_Context   end_cur_ctx( start ); /// Sample end time context
+    OP_Context   prev_cur_ctx( start ); /// Previous sample end time context
+
+    start_cur_ctx.setTimeDep( true );
+    end_cur_ctx.setTimeDep( true );
+    start_cur_ctx.setTime( start.getTime( ) + ( sample * m_tinc ) );
+    end_cur_ctx.setTime( start_cur_ctx.getTime( ) + m_tinc );
+    prev_cur_ctx.setTime( start_cur_ctx.getTime( ) - m_tinc );
+
+    // Update colliders parameters
+    m_fields( index )->setEnable( m_enablefield_prm( index ) );
+    if( !updateFieldParms( m_fields( index ), index, false ) )
+    {
+        addError(SOP_ERR_INVALID_SRC, "");
+        return error();
+    }
+
+    // Update geometry if needed
+    if( m_fields( index )->isTimeDep() && ( sample == 0 || m_fields( index )->getAccurate( ) ) )
+    {
+        if( m_debug_prm > 2 )
+            std::cout << "\t\t\t- Update field geometry" << std::endl;
+
+        if(m_fielduseinput_prm( index ))
+        {
+            bool changed;
+            useInputSource(FIELD, changed, false);
+            //std::cout << "Has collider changed?: " << changed << std::endl;
+        }
+        else
+        {
+            addExtraInput( m_fields( index )->getSOPNode( ), OP_INTEREST_DATA ); 
+        }
+
+        if( m_fields( index )->isAuxiliaryGeoNeeded() )
+        {
+            if( m_fields( index )->getAccurate( ) && start_cur && end_cur  )
+            {
+                if( m_fields( index )->isSecondayAuxiliaryGeoNeeded() ) 
+                {
+                    if (!m_fields( index )->refreshGdpFromSOP( end_cur_ctx, true, &start_cur_ctx, &prev_cur_ctx ))
+                    {
+                        addError( SOP_ERR_INVALID_SRC, "" );
+                        return error();
+                    }
+                }
+                else
+                {
+                    if (!m_fields( index )->refreshGdpFromSOP( end_cur_ctx, true, &start_cur_ctx ))
+                    {
+                        addError( SOP_ERR_INVALID_SRC, "" );
+                        return error();
+                    }
+                }
+            }
+            else
+            {
+                if (!m_fields( index )->refreshGdpFromSOP( end, true, &start ))
+                {
+                    addError( SOP_ERR_INVALID_SRC, "" );
+                    return error();
+                }
+            }
+
+        }
+        else
+        {
+            if( m_fields( index )->getAccurate( ) && end_cur)
+            {
+                if ( !m_fields( index )->refreshGdpFromSOP( end_cur_ctx ) )
+                {
+                    addError( SOP_ERR_INVALID_SRC, "" );
+                    return error();
+                }
+            }
+            else
+            {
+                if ( !m_fields( index )->refreshGdpFromSOP( end ) )
+                {
+                    addError( SOP_ERR_INVALID_SRC, "" );
+                    return error();
+                }
+            }
+        }
+    }
 
     return true;
 }
@@ -4182,12 +4425,18 @@ SOP_YAPS::updateFieldParms (Field *field, int i, bool iscollider, bool iscreated
     else
     {
         field->setFieldScale( m_scalefield_prm(i) );
+        field->setFieldDirection( m_fielddir_prm(i) );
+        field->setFieldMaxDist( m_fieldmaxdist_prm(i) );
         if( iscreated )
         {
             field->setBehaviour( m_fieldbehaviour_prm(i) );
             field->setInvert( m_invertfield_prm(i) );
             field->setAccurate( m_accuratefield_prm(i) );
             field->setTimeIncrement( m_tinc );
+            field->setFieldApply( m_fieldapply_prm(i) );
+            field->setFieldScaleByDist( m_fielddistscale_prm(i) );
+            field->setFieldDistRamp( &m_fielddistscaleramp_prm(i) );
+            field->setFieldAdvectType( m_fieldadvecttype_prm(i) );
         }
 
     }
