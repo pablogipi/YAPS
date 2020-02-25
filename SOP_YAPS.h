@@ -125,8 +125,17 @@ class SOP_YAPS : public SOP_Node
         int getNFields( ) const {return m_fields.entries();} 
         
     protected:
-        virtual unsigned	disableParms();
+
+        /**
+            * @brief Update parameters flags and return if something has been
+            * changed
+            *
+            * @return Whether or not parameters flags has been changes.
+         */
+        virtual bool	 updateParmsFlags() override;
+    
         virtual const char      *inputLabel(unsigned idx) const;
+        virtual int      isRefInput(unsigned idx) const;
         /** This method is created so that it can be called by handles.  
          * It only cooks the input group of this SOP.  
          * The geometry in this group is the only geometry manipulated by this SOP.
@@ -239,20 +248,20 @@ class SOP_YAPS : public SOP_Node
         UT_String& getOutliner();
 
     private:
-        static const char *m_version;
-        static const char  *m_labelversion;
-        GEO_PrimParticle *m_pParticleSystem;
-        CH_Manager       *chman; // Channel manager has time info for us
-        OP_CommandManager       *cmdman; // Command manager has time info for us
+        static            const char *m_version;
+        static            const char  *m_labelversion;
+        GEO_PrimParticle  *m_pParticleSystem;
+        CH_Manager        *chman; // Channel manager has time info for us
+        OP_CommandManager *cmdman; // Command manager has time info for us
         //double                  timeStep;               // Frame time step. 1 / $FPS
-        double           m_tinc;         // Simulation time increment. secsPerSample / substeps
-        double           m_now;             // Current cook time
-        double           m_nowframe;             // Current cook frame
-        bool            m_reset;            // Whether or not to reset the system. Use to initialise many areas
-        double           m_lastCookTime;    // Last cooked time
-        uint             m_particleIndexIt;         // Index iterator to add particles id
-        uint             m_seed;            // Sim seed, this change everytime a rand is generated
-        ResetFlags m_parmsdirty; /// Whether or not certain parameters force resets
+        double            m_tinc;         // Simulation time increment. secsPerSample / substeps
+        double            m_now;             // Current cook time
+        double            m_nowframe;             // Current cook frame
+        bool              m_reset;            // Whether or not to reset the system. Use to initialise many areas
+        double            m_lastCookTime;    // Last cooked time
+        uint              m_particleIndexIt;         // Index iterator to add particles id
+        uint              m_seed;            // Sim seed, this change everytime a rand is generated
+        ResetFlags        m_parmsdirty; /// Whether or not certain parameters force resets
 
         /// Attributes
         GA_RWHandleI            m_emitterindex_h;		        // My emitter index, internal attr
@@ -268,6 +277,8 @@ class SOP_YAPS : public SOP_Node
         GA_RWHandleI            m_split_h;		        // Split state
         GA_RWHandleI            m_hascollided_h;		        // Has collided collision attr
         GA_RWHandleV3           m_colN_h;		        // Collision normal attr
+        GA_RWHandleV3           m_colP_h;		        // Collision normal attr
+        GA_RWHandleV3           m_colUVW_h;		        // Collision normal attr
         GA_RWHandleF            m_speed_h;		        // Speed attr
         GA_RWHandleV3           m_N_h;		        //Normal attr
         GA_RWHandleF            m_mass_h;		        // Mass attr
@@ -283,6 +294,11 @@ class SOP_YAPS : public SOP_Node
         UT_Array<Emitter*>   m_emitters;
         UT_Array<Field*>     m_colliders;
         UT_Array<Field*>     m_fields;
+
+        // Terrain
+        //SOP_Node *m_terrainsopnode = 0;
+        //GU_ConstDetailHandle m_terraingdp_hnd; // Handler for terrain gdp
+        Terrain             m_terrain;
 
         /// Dead particles group
         GA_ElementGroup *m_pDeadParticles_grp; 
@@ -372,6 +388,8 @@ class SOP_YAPS : public SOP_Node
         static PRM_Template m_emitter_parms[];
         // Colliders
         static PRM_Template m_collider_parms[];
+        // Fields
+        static PRM_Template m_field_parms[];
         //static const int        NUMPARM;                // Number of parameters
         // Names
         static PRM_Name         m_names[];
@@ -380,6 +398,9 @@ class SOP_YAPS : public SOP_Node
         static PRM_Name         m_colliders_names[];
         static PRM_Name         m_fields_names[];
         static PRM_Name         m_simulation_names[];
+        static PRM_Name         m_simulation_ground_names[];
+        static PRM_Name         m_simulation_terrain_names[];
+        static PRM_Name         m_simulation_domain_names[];
         static PRM_Name         m_solver_names[];
         static PRM_Name         m_attributes_names[];
         static PRM_Name         m_cvex_names[];
@@ -391,6 +412,7 @@ class SOP_YAPS : public SOP_Node
         static PRM_Default      m_zeroOnePairDefaults[];
         static PRM_Default      m_oneVectorDefaults[];
         static PRM_Default      m_simSwitcherDefaults[];
+        static PRM_Default      m_simulationWorldCollidersSwitcherDefaults[];
         static PRM_Default      m_attributesSwitcherDefaults[];
         static PRM_Default      m_emitters_defaults[];
         static PRM_Default      m_colliders_defaults[];
@@ -424,6 +446,14 @@ class SOP_YAPS : public SOP_Node
         static PRM_ChoiceList   m_prevclrcustomattr_menu ;
         static PRM_ChoiceList   m_prevclrramppresets_menu ;
         static PRM_Item         m_prevclrramppresets_menu_items[];
+        static PRM_ChoiceList   m_fieldtype_menu;
+        static PRM_Item         m_fieldtype_menu_items[];
+        static PRM_ChoiceList   m_fieldbehaviour_menu ;
+        static PRM_Item         m_fieldbehaviour_menu_items[];
+        static PRM_ChoiceList   m_fieldapply_menu ;
+        static PRM_Item         m_fieldapply_menu_items[];
+        static PRM_ChoiceList   m_fieldadvecttype_menu ;
+        static PRM_Item         m_fieldadvecttype_menu_items[];
         static PRM_ChoiceList   m_fieldgrp_menu ;
         static PRM_ChoiceList   m_fieldvelgrp_menu ;
         // Help
@@ -438,11 +468,20 @@ class SOP_YAPS : public SOP_Node
         static const char       *m_collisionvelgrp_help;
         static const char       *m_collisionthreshold_help, *m_collisionoffset_help;
         static const char       *m_collisionroughness_help, *m_collisionbounciness_help, *m_collisionfriction_help;
+
+        static const char       *m_enablefield_help, *m_fielduseinput_help, *m_fieldsoppath_help;
+        static const char       *m_fieldtype_help, *m_fieldbehaviour_help, *m_fieldgrp_help;
+        static const char       *m_scalefield_help, *m_fielddir_help, *m_invertfield_help, *m_accuratefield_help;
+        static const char       *m_fieldapply_help, *m_fielddistscale_help, *m_fieldmaxdist_help;
+        static const char       *m_fieldscaleramp_help, *m_fieldadvecttype_help;
+
         static const char       *m_scalecolvel_help, *m_invertcollider_help, *m_accuratecollider_help;
         
         static const char       *m_lifevar_help, *m_inheritvel_help, *m_vel_help, *m_var_help, *m_inheritattribs_help;
         static const char       *m_inheritgroups_help;
         static const char       *m_gravity_help, *m_useground_help, *m_groundheight_help, *m_groundbehaviour_help;
+        static const char       *m_useterrain_help, *m_terrainsoppath_help, *m_terrainbehaviour_help;
+        static const char       *m_terrainroughness_help, *m_terrainbounciness_help, *m_terrainfriction_help;
         static const char       *m_usedomain_help, *m_domaincenter_help, *m_domainrotate_help, *m_domainsize_help, *m_domainbehaviour_help;
         static const char       *m_domainx_help, *m_domainnegx_help, *m_domainy_help, *m_domainnegy_help, *m_domainz_help, *m_domainnegz_help;
         static const char       *m_groundroughness_help, *m_groundbounciness_help, *m_groundfriction_help, *m_domainroughness_help, *m_domainbounciness_help, *m_domainfriction_help;
@@ -455,25 +494,26 @@ class SOP_YAPS : public SOP_Node
         static const char       *m_enableguides_help, *m_groundsize_help, *m_grounddiv_help, *m_domaindiv_help;
         static const char       *m_enableprevclr_help, *m_prevclrattr_help, *m_prevclrcustomattr_help, *m_prevclrattrremap_help, *m_prevclrramp_help;
                       
-        static         const char       *resetSystemParmsNames[];
-        static         const uint       resetSystemParmsN;
-        static         const char       *resetVisualizationParmsNames[];
-        static         const uint       resetVisualizationParmsN;
-        UT_StringArray resetSystemParms, resetVisualizationParms;
+        static UT_StringArray resetSystemParmsNames;
+        static UT_StringArray resetVisualizationParmsNames;
 
         // Disable
         static PRM_Conditional  m_enableemit_disable, m_emitsoppath_disable, m_emitrandom_disable, m_emittypepoints_disable;
         static PRM_Conditional  m_enablecollider_disable, m_collidersoppath_disable, m_invertcollider_disable;
+        static PRM_Conditional  m_enablefield_disable, m_fieldsoppath_disable, m_invertfield_disable;
+        static PRM_Conditional  m_fieldapply_disable, m_fieldmaxdist_disable, m_fieldscaleramp_disable;
         static PRM_Conditional  m_collisionbounce_disable;
+        static PRM_ConditionalSwitcher   m_simulationworldcollisionsswitch_disable;
         static PRM_Conditional  m_groundsize_disable, m_grounddiv_disable, m_domaindiv_disable;
         static PRM_Conditional  m_enableprevclr_disable, m_prevclrcustomattr_disable, m_prevclrramp_disable;
         static PRM_Conditional  m_prevclrremap_disable;
-        static PRM_Conditional  m_useground_disable, m_usedomain_disable, m_usegroundbounce_disable, m_usedomainbounce_disable;
+        static PRM_Conditional  m_useground_disable, m_usedomain_disable, m_useterrain_disable, m_usegroundbounce_disable, m_usedomainbounce_disable;
         static PRM_Conditional  m_emittersgrpprefix_disable;
         static PRM_Conditional  m_mass_disable, m_drag_disable;
 
         // Spare data
         static PRM_SpareData    previewColorRampSpare;
+        static PRM_SpareData    scaleFieldRampSpare;
 
         // Values
         int                     m_start_prm, m_substeps_prm, m_seed_prm;
@@ -483,16 +523,21 @@ class SOP_YAPS : public SOP_Node
         UT_Array<fpreal32>      m_life_prm, m_lifevar_prm, m_inheritvel_prm;
         UT_Array<fpreal32>      m_bounciness_prm, m_friction_prm;
         UT_Array<UT_Vector3>    m_vel_prm, m_var_prm;
-        UT_StringArray          m_emitsoppath_prm, m_emitattr_prm, m_inheritattribs_prm, m_inheritgroups_prm;
+        UT_Array<UT_String>     m_emitsoppath_prm, m_emitattr_prm, m_inheritattribs_prm, m_inheritgroups_prm;
         int                     m_ncolliders_prm;
         UT_Array<int>           m_enablecollider_prm, m_collideruseinput_prm, m_collisiontype_prm;
         UT_Array<int>           m_accuratecollider_prm, m_collisionbehaviour_prm, m_invertcollider_prm;
-        UT_StringArray          m_collidersoppath_prm;
-        UT_StringArray          m_collisiongrp_prm;
-        UT_StringArray          m_collisionvelgrp_prm;
+        UT_Array<UT_String>     m_collidersoppath_prm, m_collisiongrp_prm, m_collisionvelgrp_prm;
         UT_Array<fpreal32>      m_collisionthreshold_prm, m_collisionoffset_prm, m;
         UT_Array<fpreal32>      m_collisionroughness_prm, m_collisionbounciness_prm, m_collisionfriction_prm;
         UT_Array<fpreal32>      m_scalecolvel_prm;
+        int                     m_nfields_prm;
+        UT_Array<int>           m_enablefield_prm, m_fielduseinput_prm, m_fieldtype_prm, m_fieldadvecttype_prm;
+        UT_Array<int>           m_accuratefield_prm, m_fieldbehaviour_prm, m_invertfield_prm, m_fieldapply_prm;
+        UT_Array<fpreal32>      m_scalefield_prm, m_fielddistscale_prm, m_fieldmaxdist_prm;
+        UT_Array<UT_Ramp>       m_fielddistscaleramp_prm;
+        UT_Array<UT_Vector3>    m_fielddir_prm;
+        UT_Array<UT_String>     m_fieldsoppath_prm, m_fieldgrp_prm;
         int                     m_debug_prm, m_maxparticles_prm, m_enableguides_prm, m_groundsize_prm;
         int                     m_grounddiv_prm, m_domaindiv_prm, m_useground_prm, m_groundbehaviour_prm;
         int                     m_usedomain_prm, m_domainbehaviour_prm, m_domainx_prm, m_domainnegx_prm;
@@ -500,6 +545,9 @@ class SOP_YAPS : public SOP_Node
         float                   m_gravity_prm[3];
         float                   m_groundheight_prm, m_domaincenter_prm[3], m_domainrotate_prm[3], m_domainsize_prm[3];
         float                   m_groundroughness_prm, m_groundbounciness_prm, m_groundfriction_prm, m_domainroughness_prm, m_domainbounciness_prm, m_domainfriction_prm;
+        int                     m_useterrain_prm, m_terrainbehaviour_prm;
+        float                   m_terrainroughness_prm, m_terrainbounciness_prm, m_terrainfriction_prm;
+        UT_String               m_terrainsoppath_prm;
         bool                    m_justborngrp_prm, m_emittersgrp_prm;
         UT_String               m_emittersgrpprefix_prm;
         float                   m_goalvel_prm, m_mass_prm, m_drag_prm;
@@ -524,7 +572,7 @@ class SOP_YAPS : public SOP_Node
 
         // This variable is used together with the call to the "checkInputChanged"
         // routine to notify the handles (if any) if the input has changed.
-        //GU_DetailGroupPair	 myDetailGroupPair;
+        //GU_DVersionetailGroupPair	 myDetailGroupPair;
 
         /**
             * @brief Get node parameters values
@@ -597,6 +645,32 @@ class SOP_YAPS : public SOP_Node
         bool solveGroundCollision (ParticleProperties &properties, const float groundHeight=0.0);
 
         /**
+            * @brief Solve collisions with simulation terrain 
+            *
+            * Check whether or not particle has collided with simulation terrain.
+            * If collision has happened update velocity according and fix
+            * particle position.
+            * This function updates pos and vel from the parameters
+            *
+            * @param properties particle properties
+            *
+            * @return true if collision has happened
+         */
+        bool solveTerrainCollision (ParticleProperties &properties);
+
+        /**
+            * @brief Detect collisions with simulation terrain 
+            *
+            * Check whether or not particle has collided with simulation terrain.
+            * If collision has happened update colN according.
+            *
+            * @param properties particle properties
+            *
+            * @return true if collision has happened
+         */
+        bool detectTerrainCollision ( ParticleProperties &properties );
+
+        /**
             * @brief Solve collisions with simulation domain
             *
             * Check whether or not particle has collided with simulation ground.
@@ -612,8 +686,6 @@ class SOP_YAPS : public SOP_Node
             * @return true if collision has happened
          */
         bool solveDomainCollision (ParticleProperties &properties);
-
-
 
         /**
             * @brief Reset all attributes handlers 
@@ -815,6 +887,82 @@ class SOP_YAPS : public SOP_Node
 
 
         /**
+            * @brief Add fields to the simulation 
+            *
+            * Go trough all possible fields and initiate data structures.
+            *
+            * @param context to current sample
+            *
+            * @return bool
+         */
+        bool addFields (OP_Context &context);
+
+        /**
+            * @brief Update all fields data for current sample time 
+            *
+            * @param start frame time context
+            * @param end frame end time context
+            * @param sample sample substep number.  Optional only used for
+            * accurate fields
+            * @param start_cur current sample start time context. Optional only used for
+            * accurate fields
+            * @param end_cur current sample end time context. Optional only used for
+            * accurate fields
+            * @param prev_cur current sample previous time context. Optional only used for
+            * accurate fields
+            *
+            * @return bool
+         */
+        bool updateFields (const OP_Context &start, const OP_Context &end, 
+                const uint sample=0, const OP_Context *start_cur=0, 
+                const OP_Context *end_cur=0, const OP_Context *prev_cur=0);
+
+        /**
+            * @brief Update field data, cooking fields at certain
+            * contexts. 
+            *
+            * Analise field geometry and update data structures.
+            * This is needed to actually use the field in the simulation.
+            * This version of the function allows to update details at certain
+            * contexts/times.
+            * At the moment only polygons fields requires loading details at
+            * start and end of current sampling.
+            * Geometry update will only be done if field is time dependent and
+            * if sample is greater than 0, field needs to be set as accurate.
+            *
+            * @param index index of collider to update
+            * @param start frame time context
+            * @param end frame end time context
+            * @param sample sample substep number.  Optional only used for
+            * accurate fields
+            * @param start_cur current sample start time context. Optional only used for
+            * accurate fields
+            * @param end_cur current sample end time context. Optional only used for
+            * accurate fields
+            * @param prev_cur current sample previous time context. Optional only used for
+            * accurate fields
+            *
+            * @return bool
+         */
+        bool updateField ( const uint index, const OP_Context &start, const OP_Context &end,
+                const uint sample=0, const OP_Context *start_cur=0, 
+                const OP_Context *end_cur=0, const OP_Context *prev_cur=0 );
+
+        /**
+            * @brief Update field data 
+            *
+            * Analise field geometry and update data structures.
+            * This is needed to actually use the field in the simulation.
+            *
+            * @param index index of field to update
+            * @param fieldGdp detail for the field geo. Usually from
+            * inputGeo()
+            *
+            * @return bool
+         */
+        bool updateField (const uint index, const GU_Detail *fieldGdp=0);
+
+        /**
             * @brief Release emitters resources for sample
             *
             * Release all resources for emitters not needed for next samples
@@ -844,6 +992,34 @@ class SOP_YAPS : public SOP_Node
             *
             * @return bool
          */
+
+
+        /**
+            * @brief Add terrain to the simulation 
+            *
+            * Setup terrain geometry for the simulation
+            *
+            * @param context to current sample
+            *
+            * @return bool
+         */
+        bool addTerrain (OP_Context &context);
+
+        /**
+            * @brief Update terrain collider data.
+            *
+            * Update terrain geometry and update data structures.
+            * Geometry update will only be done if field is time dependent and
+            * if sample is greater than 0, field needs to be set as accurate.
+            *
+            * @param start frame time context
+            * @param end frame end time context
+            *
+            * @return bool
+         */
+        bool updateTerrain ( const OP_Context &start, const OP_Context &end );
+
+
         bool shouldMultiThread();
 
 
@@ -861,8 +1037,8 @@ class SOP_YAPS : public SOP_Node
         bool processParticle(const GA_Offset ptOffset, const UT_JobInfo *info=0);
 
         THREADED_METHOD(               // Construct three parameter threaded method
-                SOP_YAPS,                         // Name of class
-                shouldMultiThread(),                  // Evaluated to see if we should multithread.
+                SOP_YAPS,            // Name of class
+                shouldMultiThread(), // Evaluated to see if we should multithread.
                 processParticles                   // Name of function
                 );
         void processParticlesSingleThread();

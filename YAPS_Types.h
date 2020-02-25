@@ -4,7 +4,7 @@
     *
     * Created:	    November 12, 2014 - 12:22 PM
     *
-    * Last Change: October 27, 2015 - 00:07 am.
+    * Last Change: February 20, 2020 - 01:12 AM.
     *
 */
 
@@ -94,6 +94,8 @@ enum Inputs
 /// - drag: particle drag force scale.
 /// - state: particle state in the solver. Update by the solver.
 /// - colN: collision normal.
+/// - colP: collision position.
+/// - colUVW: collision UVW.
 struct ParticleProperties
 {
     uint       id;
@@ -109,9 +111,11 @@ struct ParticleProperties
     fpreal32   friction;
     char       state;
     UT_Vector3 colN;
+    UT_Vector3 colP;
+    UT_Vector3 colUVW;
 
     ParticleProperties():
-        force(0, 0, 0), state(0), colN(0, 0, 0), mass( 1 ), 
+        force(0, 0, 0), state(0), colN(0, 0, 0), colP(0, 0, 0), colUVW(0, 0, 0), mass( 1 ), 
         drag( 0 ), bounciness( 1 ), friction( 0 ) 
     {}
 };
@@ -169,6 +173,50 @@ struct Emitter
             gdp = 0;
         }
     }
+};
+
+// Terrain properties
+// - enable: whether or not the terrain collider is enabled
+// - sopnode: SOP node with the Terrain volume geo
+// - gdp_hnd: handler for Terrain detail
+// - gdp: Terrain detail
+// - primidx: index of primitive in the detail with the height volume
+// - pos: volume centroid position
+// - xform: volume primitive inverse intrinsic transform
+// - prim: Terrain volume primitive
+// - bounciness: Terrain collision bounciness
+// - friction: Terrain collison friction
+// - roughness: Terrain collision roughness
+struct Terrain
+{
+    bool enable;
+    SOP_Node *sopnode;
+    GU_ConstDetailHandle gdp_hnd;
+    const GU_Detail *gdp;
+    GA_Index primidx;
+    UT_Vector3 pos;
+    UT_Matrix3 xform;
+    const GEO_Primitive *prim;
+    float bounciness, friction, roughness;
+
+    Terrain():
+        sopnode( 0 ), enable( false ), gdp_hnd( GU_ConstDetailHandle() ), gdp ( NULL ),
+        prim( NULL ), bounciness( 0.1 ), friction( 0.9 ), roughness( 0.5 )
+    {}
+
+    ~Terrain()
+    {
+        if( gdp_hnd.isValid( ) )
+        {
+            if( gdp_hnd.getPreserveRequest() )
+                gdp_hnd.removePreserveRequest();
+            //gdp_hnd.unlock( gdp );
+            gdp_hnd = GU_ConstDetailHandle();
+            //gdp = 0;
+        }
+
+    }
+
 };
 
 // #####   TYPE DEFINITIONS		#####################################

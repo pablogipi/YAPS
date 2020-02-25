@@ -1,0 +1,223 @@
+#
+# YAPS Makefile
+# Makefile for nmake
+#
+
+DSONAME = SOP_YAPS.dll   
+#SOURCES = VRAY_RenderIt.cpp RndItSampler.cpp RndItCVEX.cpp RndItUtils.cpp RndItRenderProperties.cpp RndItAssignment.cpp RndItMeshTracker.cpp
+#SOURCES = src/VRAY_RenderIt.cpp src/RndItSampler.cpp src/RndItCVEX.cpp src/RndItUtils.cpp src/RndItRenderProperties.cpp src/RndItAssignment.cpp src/RndItMeshTracker.cpp src\VRAY_RenderItInstancer.cpp 
+SOURCES = SOP_YAPS.cpp YAPS_Field.cpp YAPS_Util.cpp
+
+#INSTDIR = ./$(HOUDINI_MAJOR_RELEASE).$(HOUDINI_MINOR_RELEASE)
+
+#!INCLUDE $(HFS)/toolkit/makefiles/Makefile.nmake
+
+# Check Visual Studio
+!IFNDEF OPTIMIZER
+OPTIMIZER = -Ox
+!ENDIF
+!IFDEF MSVCDIR
+MSVCDir = $(MSVCDIR)
+!ENDIF
+
+!IF ([$(CC) 2>&1 | findstr /C:"Version 19.1" > nul] == 0)
+# Visual Studio 2017
+VS_VER = 15
+AMD64_SUFFIX = /Hostx64/x64
+!MESSAGE Visual Studio 2017 detected.
+!ELSEIF ([$(CC) 2>&1 | findstr /C:"Version 19.0" > nul] == 0)
+# Visual Studio 2015
+VS_VER = 14
+AMD64_SUFFIX = /amd64
+!MESSAGE Visual Studio 2015 detected.
+!ELSE
+!ERROR ==== Unknown version of Visual C++ ====
+!ENDIF
+
+LIB_ARCH_SUFFIX = /x64
+ARCHDEFS = -DAMD64 -DSIZEOF_VOID_P=8
+
+# Check Houdini is setup correctly
+!IFNDEF HFS
+!ERROR ==== Houdini Environment Not Set ====
+!ENDIF
+!IF !EXIST ($(HFS))
+!ERROR ==== Couldnt Find Houdini Install Location: $(HFS) ====
+!ENDIF
+
+HVERSION = $(HOUDINI_MAJOR_RELEASE).$(HOUDINI_MINOR_RELEASE)
+!IFNDEF INSTDIR
+INSTDIR = $(HOME)\houdini$(HVERSION)
+!ENDIF
+
+!INCLUDE $(HFS)/toolkit/makefiles/Makefile.win
+
+#!IF ([echo $(SOURCES) | findstr /C:.C > nul] == 0)
+!IF ([echo $(SOURCES) | findstr \.C > nul] == 0)
+OBJECTS = $(SOURCES:.C=.o)
+LINK_INTERMEDIATE_FILES = $(SOURCES:.C=.lib) $(SOURCES:.C=.exp)
+!ELSE
+OBJECTS = $(SOURCES:.cpp=.o)
+LINK_INTERMEDIATE_FILES = $(SOURCES:.cpp=.lib) $(SOURCES:.cpp=.exp)
+!ENDIF
+
+!MESSAGE Sources: $(SOURCES)
+!MESSAGE Objects: $(OBJECTS)
+!MESSAGE Link Intermediate Files: $(LINK_INTERMEDIATE_FILES)
+
+# Fix path to command line tools for Visual Studio 2017
+!IF ($(VS_VER) == 15)
+CC = "$(VCTOOLSINSTALLDIR)\bin\$(AMD64_SUFFIX)\cl" -c
+LINK = "$(VCTOOLSINSTALLDIR)\bin\$(AMD64_SUFFIX)\link"
+!ENDIF
+
+CC = $(CC:/=\)
+LINK = $(LINK:/=\)
+
+# Add debug info to build ( quick hack, should do release and debug builds
+# targets )
+#CXXFLAGS = $(CXXFLAGS) -Zi
+
+#
+# Help
+#
+help: help_message
+
+help_message:
+	@echo Nmake Makefile for Houdini
+	@echo 	nmake /f [Makefile] [target]
+	@echo - Makefile is the name of the the Makefile file, is mandatory
+	@echo - target is any of:
+	@echo  - help: show this help
+	@echo  - all: build everything
+	@echo  - check_source: check if all source files exist
+	@echo  - clean: clean all intermediate files
+	@echo  - install: copy results into deploy locations
+
+#
+# All
+#
+all: check_sources $(DSONAME) $(APPNAME)
+
+# TODO: release and debug targets
+
+#
+# Icons
+#
+!IFDEF ICONS
+icons:		$(ICONS)
+	if not exist $(INSTDIR)\config\Icons mkdir $(INSTDIR)\config\Icons
+	copy /Y $(ICONS) $(INSTDIR)\config\Icons
+!ELSE
+icons:
+!ENDIF
+
+#
+# Install
+#
+!IFDEF DSONAME
+install:	all icons
+	if not exist $(INSTDIR)\dso mkdir $(INSTDIR)\dso
+	copy /Y $(DSONAME) $(INSTDIR)\dso
+!ELSE
+install:	all icons
+!ENDIF
+
+#
+# Check Sources
+#
+check_sources:
+	@echo.
+	@echo Check source files ...
+	@for %i in ($(SOURCES)) do @if not exist %i echo Can't find %i source file & exit 1
+	@echo.
+
+#
+# Clean
+#
+clean:
+	@echo.
+	@echo Cleaning intermediate files ...
+	@echo.
+	del /F /Q $(OBJECTS) $(LINK_INTERMEDIATE_FILES) $(APPNAME) $(DSONAME)
+
+
+#
+# Build
+#
+
+dso_message:
+	@echo Building dynamic library: $(DSONAME)
+
+app_message:
+	@echo Building stand alone application: $(APPNAME)
+
+# Build dynamic library
+!IFDEF DSONAME
+# .C
+.C.o:
+	@echo.
+	@echo Compiling $<
+	@echo.
+	@echo Compiled on: > taginfo
+	@date /T >> taginfo
+	@time /T >> taginfo
+	@echo by: %USERNAME%@%COMPUTERNAME% >> taginfo
+!IFDEF SESI_TAGINFO
+	@echo $(SESI_TAGINFO) >> taginfo
+!ENDIF
+	@sesitag -c -f taginfo > tagdefines
+	$(CC) $(CXXFLAGS) $(OBJFLAGS) -DMAKING_DSO @tagdefines $< $(OBJOUTPUT)$@
+	@del taginfo tagdefines
+
+# .cpp
+.cpp.o:
+	@echo.
+	@echo Compiling $<
+	@echo.
+	@echo Compiled on: > taginfo
+	@date /T >> taginfo
+	@time /T >> taginfo
+	@echo by: %USERNAME%@%COMPUTERNAME% >> taginfo
+!IFDEF SESI_TAGINFO
+	@echo $(SESI_TAGINFO) >> taginfo
+!ENDIF
+	@sesitag -c -f taginfo > tagdefines
+	$(CC) $(CXXFLAGS) $(OBJFLAGS) -DMAKING_DSO @tagdefines $< $(OBJOUTPUT)$@
+	@del taginfo tagdefines
+
+# DSO
+$(DSONAME):	dso_message $(OBJECTS)
+	@echo.
+	@echo Linking objects: $(OBJECTS)
+	@echo.
+	$(LINK) $(SHAREDFLAG) $(OBJECTS) $(DSOFLAGS) $(DSOOUTPUT)$@
+!IF $(EMBED_MANIFEST) == 1
+	$(MT) -manifest $@.manifest -outputresource:$@;2
+!ENDIF
+	@echo.
+	@echo $(DSONAME) Build Finished
+	@echo.
+!ENDIF
+
+# Build stand alone application
+!IFDEF APPNAME
+.C.o:
+	@echo Compiling $<
+	$(CC) $(CXXFLAGS) $(OBJFLAGS) $< $(OBJOUTPUT)$@
+
+.cpp.o:
+	@echo Compiling $<
+	$(CC) $(CXXFLAGS) $(OBJFLAGS) $< $(OBJOUTPUT)$@
+
+# App
+$(APPNAME):	app_message $(OBJECTS)
+	@echo.
+	@echo Linking objects: $(OBJECTS)
+	@echo.
+	$(LINK) $(OBJECTS) $(SAFLAGS) $(SAOUTPUT)$@
+	@echo.
+	@echo $(APPNAME) Build Finished
+	@echo.
+!ENDIF
+

@@ -10,7 +10,7 @@
  *
  * Created:	    November 06, 2014 - 11:03 AM
  *
- * Last Change: December 01, 2015 - 16:09 PM.
+ * Last Change: February 04, 2020 - 01:00 AM.
  *
  */
 
@@ -20,6 +20,7 @@
 // #####   HEADER FILE INCLUDES	    #########################################
 // HDK
 #include <GEO/GEO_MetaExpr.h>
+#include <GEO/GEO_PointTree.h>
 
 #include "YAPS_Types.h"
 
@@ -27,22 +28,34 @@ class GU_Detail;
 class SOP_Node;
 class TS_MetaExpression;
 class GU_RayIntersect;
+class UT_Ramp;
 
 // #####   MACROS		    #########################################
 
 // #####   DATA TYPES		    #########################################
 /// Geometries types supported for fields
+/// - GEO_NOT_SUPPORTED: generic not detected/supported geo
+/// - SDF: signed distant field volume, level set
+/// - FOG: regular float volume
+/// - HEIGHFIELD: 2D float volume that represents heighfields for terrains
+/// - META: metaballs
+/// - POLY: surfaces, polygons, nurbs, polysoups, etc ...
+/// - PTC: point cloud
+// TODO: Add point cloud
 enum class GeoType : char
 {
     GEO_NOT_SUPPORTED = 0,
     SDF,
     FOG,
+    TERRAIN,
     META,
-    POLY
+    POLY,
+    PTC
 };
 
 
 /// Fields types
+// TODO: Document what is every type of field
 enum class Type : char
 {
     FIELD_NOT_SUPPORTED = 0,
@@ -51,7 +64,21 @@ enum class Type : char
     FORCE,
     ADVECT,
     KILL,
-    DRAG
+    DRAG,
+    TARGET
+};
+
+/// Field super type, what is the overall effect of the field.
+/// Overall type is a more generic way to classify fields, at the moment
+/// fields are basically separated into  fields that affects motion (vel
+/// and/or force ) or particle state, like kill.
+/// - MOTION: field affects velocity or force
+/// - STATE: field affects particle state only, like kill.
+enum class OverallType : char
+{
+    NONE = 0,
+    MOTION,
+    STATE
 };
 
 // #####   TYPE DEFINITIONS		#####################################
@@ -141,7 +168,47 @@ class Field
          *
          * @return Type
          */
-        static Type guessFieldType (const GU_Detail *mygdp) ;
+        Type guessFieldType ( const GU_Detail *mygdp ) ;
+
+        /**
+         * @brief Utility function to get field overall type
+         *
+         * Overall type is a more generic way to classify fields, at the moment
+         * fields are basically separated into  fields that affects motion (vel
+         * and/or force ) or particle state, like kill.
+         *
+         * They are used in different stages of the aprticle processing to
+         * filter what fields are going to be applied.
+         *
+         * Overall type is get from the field type.
+         *
+         *
+         * @param type field type
+         *
+         * @return Overall Type
+         */
+        static OverallType getOverallType ( Type type ) ;
+
+        /**
+         * @brief Utility function to know is the field mainly affects motion
+         *
+         * @return True if overall type for the field is MOTION
+         */
+        bool isMotionField ( )
+        {
+            return m_overalltype == OverallType::MOTION;
+        }
+
+        /**
+         * @brief Utility function to know is the field mainly affects particle
+         * state
+         *
+         * @return True if overall type for the field is STATE
+         */
+        bool isStateField ( )
+        {
+            return m_overalltype == OverallType::STATE;
+        }
 
         /**
          * @brief Check if field type and geo type are compatible 
@@ -298,7 +365,7 @@ class Field
          *
          * @return void
          */
-        void setCollisionBehaviour( int type=0 );
+        void setBehaviour( int type=0 );
 
         /**
          * @brief set collision behaviour
@@ -307,7 +374,7 @@ class Field
          *
          * @return int
          */
-        int getCollisionBehaviour(  );
+        int getBehaviour(  );
 
         /**
          * @brief set collision threshold
@@ -452,22 +519,167 @@ class Field
         const char* getFieldVelGroup(  ) const;
 
         /**
-         * @brief set scale for vector fields
+         * @brief set scale for fields effect
          *
-         * This can be used to scale any vector magnitude, like collision
+         * This can be used to scale any field effect, like collision
          * velocity, velocity fields or force fields.
          * It is used by several fields.
          * 
          * @return void
          */
-        void setVectorFieldScale( const float scale );
+        void setFieldScale( const float scale );
 
         /**
-         * @brief return scale for vector fields.
+         * @brief return scale for fields.
          *
          * @return scale
          */
-        float getVectorFieldScale(  ) const;
+        float getFieldScale(  ) const;
+
+        /**
+         * @brief set directional for fields
+         *
+         * The directional component of the field can be used to add velocity or
+         * force , depending of the field.
+         * 
+         * @return void
+         */
+        void setFieldDirection( const UT_Vector3& dir )
+        {
+            m_field_dir = dir;
+        }
+
+        /**
+         * @brief return direction for vector fields.
+         *
+         * @return direction
+         */
+        const UT_Vector3& getFieldDirection(  ) const
+        {
+            return m_field_dir;
+        }
+
+        /**
+         * @brief set what to affect: velocities or forces
+         *
+         * Some fields can choose how to affect motion:
+         * 0 - Forces
+         * 1 - Velocity
+         * 
+         * @return void
+         */
+        void setFieldAdvectType( const short type )
+        {
+            m_field_advect_type = type;
+        }
+
+        /**
+         * @brief return field advection type
+         *
+         * @return apply to
+         */
+        short getFieldAdvectType(  ) const
+        {
+            return m_field_advect_type;
+        }
+
+        /**
+         * @brief set when to apply field, when particle is inside, outside or
+         * both
+         *
+         * For fields defined by a closed surface, SDF, polygons, etc ....
+         * When to apply the field, for particles:
+         * 0 - Inside
+         * 1 - Outside
+         * 2 - Both
+         * 
+         * @return void
+         */
+        void setFieldApply( const short apply )
+        {
+            m_field_apply = apply;
+        }
+
+        /**
+         * @brief return field apply setting
+         *
+         * @return apply to
+         */
+        short getFieldApply(  ) const
+        {
+            return m_field_apply;
+        }
+
+        /**
+         * @brief set whether or not field is scale by distance to surface
+         *
+         * For fields defined by a closed surface, SDF, polygons, etc ....
+         * When to scale effect based on distance to surface
+         * 
+         * @return void
+         */
+        void setFieldScaleByDist( const bool dodist )
+        {
+            m_field_do_dist_scale = dodist;
+        }
+
+        /**
+         * @brief return whether or not field is scaled by distance
+         *
+         * @return true or false
+         */
+        bool getFieldScaleByDist(  ) const
+        {
+            return m_field_do_dist_scale;
+        }
+
+        /**
+         * @brief Maximum distance for scale by distance
+         *
+         * For fields defined by a closed surface, SDF, polygons, etc ....
+         * When scale by distance is set, this is the maximum distance for the
+         * ramp
+         * 
+         * @return void
+         */
+        void setFieldMaxDist( const float dist )
+        {
+            m_field_max_dist = dist;
+        }
+
+        /**
+         * @brief return maximum distance for scale by distance
+         *
+         * @return max distance
+         */
+        float getFieldMaxDist(  ) const
+        {
+            return m_field_max_dist;
+        }
+
+        /**
+         * @brief Ramp for scale by distance
+         *
+         * For fields defined by a closed surface, SDF, polygons, etc ....
+         * When scale by distance is set, this is the ramp to remap field effect
+         * based on maximum distance
+         * 
+         * @return void
+         */
+        void setFieldDistRamp( const UT_Ramp* ramp )
+        {
+            m_field_dist_ramp = ramp;
+        }
+
+        /**
+         * @brief return ramp for scale by distance
+         *
+         * @return ramp
+         */
+        const UT_Ramp* getFieldDistRamp(  ) const
+        {
+            return m_field_dist_ramp;
+        }
 
         /**
          * @brief refresh field detail from SOP Node
@@ -541,6 +753,17 @@ class Field
         void solveCollisionPos ( UT_Vector3 &pos, const UT_Vector3 volgrad, float volsample=0 );
 
         /**
+         * @brief Solve generic field
+         *
+         * Wrapper around different field solve functions
+         *
+         * @param properties particle properties
+         *
+         * @return true or false depending of the effect of the field
+         */
+        bool solveField( ParticleProperties &properties );
+
+        /**
          * @brief Solve collisions with this field
          *
          * Check collision of particle with this field and modify properties
@@ -555,6 +778,75 @@ class Field
          * @return true if collision has happened
          */
         bool solveFieldCollision ( ParticleProperties &properties );
+
+        /**
+         * @brief Solve force field
+         *
+         * Get a force from the field geo and modify particle's force
+         *
+         * @param properties particle properties
+         *
+         * @return true if force is calculated correctly.
+         */
+        bool solveForceField( ParticleProperties &properties );
+
+        /**
+         * @brief Solve advect field
+         *
+         * Get a velocity from the field geo and modify particle's velocity
+         *
+         * @param properties particle properties
+         *
+         * @return true if velocity is calculated correctly.
+         */
+        bool solveAdvectField( ParticleProperties &properties );
+
+        /**
+         * @brief Solve drag field
+         *
+         * Sample field to apply a drag force against particle movement.
+         * The base drag is the field scale. If the field uses volume density of
+         * uses a drag attribute then both are multiplied.
+         * A Volume FOG field will use density as drag, and SDF will apply field
+         * scale and use the surface to select particles to apply that drag.
+         * Point clouds applies the drag attribute time the field scale,
+         * metaballs uses drag attribute from mballs and polygons drag attribute
+         * and check if particle is inside/outside polygon.
+         *
+         * @param properties particle properties
+         *
+         * @return true if drag is calculated correctly.
+         */
+        bool solveDragField( ParticleProperties &properties );
+
+        /**
+         * @brief Solve kill field
+         *
+         * Sample field to know whether or not mark the particle as death
+         * A Volume FOG field will use density as probability, and SDF will
+         * detect if particle is insise/outdise to mark it.
+         * Point clouds uses kill attribute as probability.
+         * Metaballs uses kill attribute as probability or density.
+         * Polygons detect if particle is inside/outside t omark particles. Can
+         * use kill attribute as probability.
+         * Scale field is used to scale probability.
+         *
+         * @param properties particle properties
+         *
+         * @return true if drag is calculated correctly.
+         */
+        bool solveKillField( ParticleProperties &properties );
+
+        /**
+         * @brief Solve density field
+         *
+         * Sample fields to get a density gradient and modify force or velocity.
+         * Can use fog volumes or metaballs
+         * @param properties particle properties
+         *
+         * @return true if drag is calculated correctly.
+         */
+        bool solveDensityField( ParticleProperties &properties );
 
         /**
          * @brief String with field type name
@@ -726,6 +1018,12 @@ class Field
         Type    m_type;
 
         /**
+         * @var m_overalltype
+         * Field overall type
+         */
+        OverallType    m_overalltype;
+
+        /**
          * @var m_tinc
          * Simulation time increment. secsPerSample / substeps
          */
@@ -777,10 +1075,10 @@ class Field
          */
         bool    m_invert;
         /**
-         * @var m_col_behaviour
-         * Collisions behaviour
+         * @var m_behaviour
+         * Field behaviour
          */
-        int    m_col_behaviour;
+        int    m_behaviour;
         /**
          * @var m_col_threshold
          * Collisions threshold
@@ -865,10 +1163,10 @@ class Field
          */
         bool m_mean_vector_vol_is_vdb;
         /**
-            * @var m_hasvel_vols
-            * Has field velocity volumes
+            * @var m_has_vector_vols
+            * Has field has vector volumes, like vel or force
          */
-        bool m_hasvel_vols;
+        bool m_has_vector_vols;
 
         /**
             * @var m_mballs
@@ -881,7 +1179,7 @@ class Field
             * @var m_mballs_expr
             * Metaballs expression used to calculates metaballs density fields
          */
-        TS_MetaExpression *m_mballs_expr;
+        TS_MetaExpressionPtr m_mballs_expr;
 
         /**
             * @var m_intersect
@@ -900,6 +1198,13 @@ class Field
             * Intersects structures for collision detection with secondary auxiliary surfaces
          */
         GU_RayIntersect *m_intersect3;
+
+        /**
+            * @var m_point_tree
+            * Point tree used to speed up lookups for points, basically create
+            * KDTrees for point clouds.
+         */
+        GEO_PointTree m_point_tree;
 
         /**
             * @var m_v_hnd
@@ -961,6 +1266,41 @@ class Field
          */
         GA_ROAttributeRef m_N2_ref;
 
+        /**
+            * @var m_force_ref
+            * Force attribute reference
+         */
+        GA_ROAttributeRef m_force_ref;
+
+        /**
+            * @var m_force_hnd
+            * Force attribute handler
+         */
+        GA_ROHandleV3 m_force_hnd;
+
+        /**
+            * @var m_drag_hnd
+            * Drag attribute handler
+         */
+        GA_ROHandleF m_drag_hnd;
+
+        /**
+            * @var m_drag_ref
+            * Drag attribute reference
+         */
+        GA_ROAttributeRef m_drag_ref;
+
+        /**
+            * @var m_kill_hnd
+            * Kill attribute handler
+         */
+        GA_ROHandleF m_kill_hnd;
+
+        /**
+            * @var m_kill_ref
+            * Kill attribute reference
+         */
+        GA_ROAttributeRef m_kill_ref;
 
         /**
             * @var m_force_field_invert
@@ -984,11 +1324,49 @@ class Field
         UT_BoundingBox m_bbox2;
 
         /**
-            * @var m_vector_field_scale
-            * Generic scale for vector fields, this can be used to scale
+            * @var m_field_scale
+            * Generic scale for fields, this can be used to scale
             * velocities, forces, etc ...
          */
-        float m_vector_field_scale;
+        float m_field_scale;
+
+        /**
+            * @var m_field_dir
+            * Generic directional component for fields, this can be used to add
+            * velocity or force depending of the field type.
+         */
+        UT_Vector3 m_field_dir;
+
+        /**
+            * @var m_field_advect_type
+            * Whether to affect forces or velocity
+         */
+        short m_field_advect_type;
+
+        /**
+            * @var m_field_apply
+            * Whether or not apply the field for particles inside, outside or
+            * both
+         */
+        short m_field_apply;
+
+        /**
+            * @var m_field_do_dist_scale
+            * Whether or not scale field by distance to surface
+         */
+        bool m_field_do_dist_scale;
+
+        /**
+            * @var m_field_max_dist
+            * Max distance for scale by distance
+         */
+        float m_field_max_dist;
+
+        /**
+            * @var m_field_dist_ramp
+            * Ramp for distance scale
+         */
+        const UT_Ramp* m_field_dist_ramp;
 
         /**
             * @brief get field collision volume primitive
@@ -1008,31 +1386,54 @@ class Field
             *
             * Looking into type of geometry and names guess best primitive for
             * density queries.
-            * It will look into names like: density
+            * It will look into default names like: density
             * If none of these exists then the first volume prim in the detail
-            * will be returned
+            * will be returned.
+            * Alternative a name can be provided and it will be searched prior
+            * any default name.
+            *
+            * @param alt_name alternative name to be searched before any default
+            * name.
             *
             * @return Pointer to primitive (GEO_Primitive) or 0
          */
-        const GEO_Primitive* getDensityVolumePrimitive(  );
+        const GEO_Primitive* getDensityVolumePrimitive( const char* alt_name=0 );
 
         /**
             * @brief get field velocity volumes
             *
             * Looking into type of geometry and names guess best primitive for
             * velocity queries.
-            * It will look into names like: vel or v
+            * It will look into names like: vel.[xyz] or v.[xyz]
             * If none of these exists then the first volume prim in the detail
             * will be returned if get_first_if_no_name is set, otherwise 0.
             *
             * @param prims array of 3 prims pointers, the 3 prims for the vector
             * volume field
-            * @param get_first_if_no_name whether or not to retun first prim if
+            * @param get_first_if_no_name whether or not to return first prim if
             * there is no named primitives
             *
             * @return boolean. True if prims has some valid data
          */
         bool getVelocityVolumePrimitive( const GEO_Primitive *prims[], bool get_first_if_no_name=false  );
+
+        /**
+            * @brief get field force volumes
+            *
+            * Looking into type of geometry and names guess best primitive for
+            * force queries.
+            * It will look into names like: force.[xyz]
+            * If none of these exists then the first volume prim in the detail
+            * will be returned if get_first_if_no_name is set, otherwise 0.
+            *
+            * @param prims array of 3 prims pointers, the 3 prims for the vector
+            * volume field
+            * @param get_first_if_no_name whether or not to return first prim if
+            * there is no named primitives
+            *
+            * @return boolean. True if prims has some valid data
+         */
+        bool getForceVolumePrimitive( const GEO_Primitive *prims[], bool get_first_if_no_name=false  );
 
         /**
             * @brief get mean field data

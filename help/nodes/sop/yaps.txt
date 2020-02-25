@@ -15,7 +15,8 @@ YAPS is a SOP tool to simulate particle systems, it's main features are\:
 - Particle simulation in SOP context, no need of *master license*.
 - Easy to use for simple setups, the most common cases.
 - Next generation of the old beloved Particle SOP.
-- Add any number of emitters, colliders or fields easily. (So far only emitters implemented)
+- Add any number of emitters, colliders or fields easily.
+- Fields, including colliders, from several geometry types: volumes( fog, sdf ), polygons, metaballs, point clouds, other surfaces like polysoups or NURBS.
 - Inherit point attributes and groups from emitters.
 - Multithread
 - CVEX support to extend particle system behaviour.
@@ -27,8 +28,6 @@ What YAPS is not\:
 
 Some important design aspects\:
 - Emission is always done from points only.
-- Default collisions use volumes. Polygons and metaballs will be implemented.
-- Fields should be volumes. The will be support for metaballs.
 - Lots of solver properties can be modified using point attributes
 
 == Usage ==
@@ -137,10 +136,7 @@ The most obvious are colliders, levelsets used to define surfaces.
 
 But volumes can be used to a lot more things like advection, adding forces, drag, etc
 
-It is also possible to use [Node:sop/metaball] to define fields.
-
-WARNING:
-    Fleids are not yet Implemented
+It is also possible to use [Node:sop/metaball] to define fields, or point clouds, polygons, polysoups, etc ...
 
 === Collisions === (collisions)
 
@@ -223,6 +219,53 @@ Most collisions also support _Roughness_, which simulates small irregularities o
 It makes collision much more reallistics and is relatively cheap.
 
 Basically it add some random rotation to the tangential component of the final collision velocity.
+
+=== Fields === (fields)
+
+As mentioned before fields are geometry used to modify the particles behaviour.
+Previously we have seen [collisions|#collisions], but under the _FIELDS_ tab we can create many other types of fields, like:
+
+* Force: modifies particle acceleration
+* Advect: modifies particle velocity
+* Drag: applies a drag force against the movement of the particle
+* Kill: delete particles
+* Density: modifies particle velocity or force based on a density field gradient.
+* Target: modifies particle acceleration or velocity based on the field geometry properties.
+
+Fields are autodetected based on the source geometry properties, criteria for autodetection of every field is explained below.
+
+Most fields can use all or a combination of several types of geometry. Every type of geometry is used in different ways and affect the field behaviour differently, next all implemented fields are explained:
+
+==== Force ====
+
+Modifies particle acceleration based on mass, like any other force.
+
+Can use the next types of geometry:
+
+SDF Volume:
+    Just sample whether or not particle is inside or outside surface, and distance to surface, uses [Apply To|#applytofield], [Distance Scale|distancescalefield], [Field Direction|directionalfield] and [Field Scale|scalefield] to build force.
+    Volume must be called _surface_ .
+
+Fog Volume:
+    Sample fog volume to scale force. Uses *Distance Scale*, *Field Direction* and *Field Scale* to build force. Volume can be called _force_ or _density_
+
+Vector Volume:
+    Sample a vector volume called force.[xyz] to get base force, then use *Field Direction* to add directional force and *Field Scale* to scale it.
+
+TODO
+
+==== Advect ====
+
+==== Drag ====
+
+==== Kill ====
+
+==== Density ====
+
+==== Targe ====
+
+WARNING:
+    Not yet implemented
 
 === CVEX === (cvex)
 
@@ -336,9 +379,6 @@ Accurate Emitter:
 
 == Colliders == (colliderstab)
 
-WARNING:
-    Not yet implemented
-
 Colliders:
     Number of collision geometries in the simulation
 
@@ -434,7 +474,103 @@ Accurate Collider:
         This will force to cook geometry at subsamples, which means, if your geometry is heavy it can increase
         simulation times.
 
-== Fields ==
+== Fields == (fieldstab)
+
+Get more detailed information about how every geometry type is used for every behaviour in [Fields#fields]
+
+Fields:
+    Number of fields in the simulation
+
+Enable Field:
+    Use this field in the simulation.
+
+Use Third Input:
+    Use geometry from node's third input as field geo.
+
+Field SOP:
+    Path to SOP to use if third input geometry is not used.
+
+Field Type:
+    Autodetect:
+        YAPS will attempt to choose the field type just looking into the geometry used.
+        If volumes are found and they have names they will be used.
+        If the are no volumes then the existence of metaballs or polygons will be tested.
+        Most times Autodetect is enough.
+
+        Open [Outliner|#outlinerprm] to check what collision type is being used.
+
+        See [Fields|#fields] to get more details about how different types of geometry are used 
+        in fields.
+
+    Volume:
+        The geometry are suppose to be volumes, for fields that affects a vector magnitude, like _Force_ or _Advect_ three volumes with \[XYZ\] suffix will be used,
+        like: {vel.x, vel.y and vel.z}
+
+        For scalar fields, a volume with the same name oas the field will be used if exists, like _density_, _drag_, _kill_ ,etc ....
+
+        If there is no volume with name same as field behaviour then _density_ or _surface_ will be used. _surface_ will assume the volume is an SDF and the field will test whether or not particles are inside or outside the
+        surface to apply the effect.
+
+        If any named volume cant be find the firs volume or the first three volumes will be used.
+
+    Metaballs:
+        Field geometry is a metaballs field.
+
+        Metaballs weight will be used to weight an attribute with the same name as the field, like _drag_ or _kill_.
+
+    Polygons:
+        Test if particles are inside to apply field Scale parameter.
+
+    Point Clouds:
+        Point cloud is sampled and field attribute weighted. Attributes have the same name as the field, like _drag_, _kill_, _v_, _force_, etc ...
+
+Field Behaviour:
+    How field affect particles. See [Fields|#fields] for a deeper explanation.
+
+    Force: 
+        Particle acceleration is modified based on sampled force and particle mass.
+
+    Advect:
+        Particle velocity is modified based on field velocity.
+
+    Drag:
+        Particle velocity is modified with force against it's movement. Drag force is based on current velocity, mass and field drag.
+
+    Kill:
+        Field kill value defined a probability to remove the particle.
+
+    Density:
+        Field uses a density gradient to apply a force or advect particle.
+
+    Target:
+        Field geometry defines criterias to modify particle acceleration or velocity, like target to a certain point or primitive, or a certain volume density or surface.
+
+Field Group:
+    Select what volumes or primitives will be used for the field. 
+
+    NOTE:
+        This overrides any setting from *Field Type*. So if after settings the collision type 
+        YAPS can't find the correct volumes you can set them using this parameter.
+
+Scale Field: (scalefield)
+    Overall field scale, in some cases depending of the geometry type this will be the base value for the field, in other this is an scale of the sampled value in the geometry.
+
+Field Direction: (directionalfield)
+    Add directional force or velocity to field
+
+Apply To: (applytofield)
+    When field geometry defines a closed surface, SDF, polygons, NURBS, etc ... devides when to apply to all, inside or outside.
+
+Scale By Distance:
+    When field geometry defines a closed surface, whether or not scale effect by distance
+
+Distance Scale: (distancefield)
+    Ramp to control how effect is scale along distance to surface
+
+Max Distance:
+    Remap maximum distance for ramp.
+    
+
 
 NOTE:
     TODO
