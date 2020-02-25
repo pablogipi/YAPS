@@ -4,7 +4,7 @@
     *
     * Created:	    November 21, 2014 - 17:58 PM
     *
-    * Last Change: July 21, 2016 - 11:53 AM.
+    * Last Change: November 20, 2019 - 01:18 AM.
     *
  */
 
@@ -37,7 +37,7 @@ class GU_Detail;
 // #####   VARIABLES		#############################################
 
 // #####   FUNCTION DECLARATIONS	    #################################
-extern "C"
+namespace YAPSUtils
 {
     /**
         * @brief Calculate reflect direction 

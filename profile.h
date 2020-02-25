@@ -1,27 +1,29 @@
-#ifndef PGP_PROFILE_H
-#define PGP_PROFILE_H
+#ifndef PROFILE_H
+#define PROFILE_H
 
 #include <vector>
 #include <map>
 #include <algorithm>
 #include <string>
 #include <stdio.h>
-#include <sys/time.h>
+#include <time.h>
+
+#include <UT/UT_StopWatch.h>
+#include <UT/UT_StringMap.h>
+
 
 namespace pgp
 {
-
     class Profile {
         private:
             typedef std::map< std::string, double > TimeMap;
 
             TimeMap timings;
-            double lastTime;
+            clock_t lastTime;
 
-            double getCurrentTime() {
-                struct timeval tp;
-                gettimeofday( &tp, NULL );
-                return (double)tp.tv_sec + 1.e-6 * tp.tv_usec;
+            double getCurrentTime() 
+            {
+                return clock();
             }
 
         public:
@@ -39,8 +41,8 @@ namespace pgp
             }
 
             void addTiming( const std::string& title ) {
-                double time = getCurrentTime();
-                timings[ title ] += time - lastTime;
+                clock_t time = getCurrentTime();
+                timings[ title ] += ( time - lastTime ) / CLOCKS_PER_SEC;
                 lastTime = time;
             }
 
@@ -70,11 +72,12 @@ namespace pgp
 
     class ProfileHDK {
         private:
-            typedef UT_AssocArray< UT_DeepString , UT_StopWatch > TimeMap;
+            typedef UT_StringMap< UT_StopWatch > TimeMap;
 
             TimeMap timings;
             UT_StopWatch globaltimer;
-            UT_String globalevent;
+            UT_StringHolder globalevent;
+            // FInish UT_StringMap y UT_StringHolder
 
         public:
             ProfileHDK() 
@@ -95,12 +98,11 @@ namespace pgp
                     globaltimer.start();
                 else
                 {
-                    UT_DeepString myEvent(event);
-                    UT_StopWatch timer;
-                    if(timings.find(myEvent, timer))
-                    {
-                        timings(myEvent).start();
-                    }
+                    //UT_DeepString myEvent(event);
+                    UT_StringHolder myEvent(event);
+                    //UT_StopWatch timer;
+                    if(timings.find(myEvent) != timings.end() )
+                        timings[ myEvent ].start();
                 }
             }
 
@@ -110,12 +112,9 @@ namespace pgp
                     globaltimer.stop();
                 else
                 {
-                    UT_DeepString myEvent(event);
-                    UT_StopWatch timer;
-                    if(timings.find(myEvent, timer))
-                    {
-                        timings(myEvent).stop();
-                    }
+                    UT_StringHolder myEvent(event);
+                    if( timings.find(myEvent) != timings.end() )
+                        timings[ myEvent ].stop();
                 }
             }
 
@@ -125,10 +124,9 @@ namespace pgp
                     globaltimer.resume();
                 else
                 {
-                    UT_DeepString myEvent(event);
-                    UT_StopWatch timer;
-                    if(timings.find(myEvent, timer))
-                        timings(myEvent).resume();
+                    UT_StringHolder myEvent(event);
+                    if( timings.find(myEvent) != timings.end() )
+                        timings[ myEvent ].resume();
                 }
             }
 
@@ -148,8 +146,8 @@ namespace pgp
             void addTiming( const char *title ) 
             {
                 UT_StopWatch timer;
-                UT_DeepString key(title);
-                timings.set(title, timer);
+                UT_StringHolder key(title);
+                timings[ title ] = timer;
                 initTimer(key.buffer());
             }
 
@@ -158,7 +156,7 @@ namespace pgp
                 globaltimer.stop();
                 double totalTime = globaltimer.getTime();
                 size_t longestString = 0;
-                TimeMap::iterator it;
+                //TimeMap::iterator it;
                 //for( TimeMap::iterator it = timings.begin(); it != timings.end(); ++it )
                 //{
                     //totalTime += it->second.getTime();

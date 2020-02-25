@@ -13,7 +13,7 @@
     *
     * Created:	    November 06, 2014 - 11:04 AM
     *
-    * Last Change: July 22, 2016 - 18:10 PM.
+    * Last Change: February 19, 2020 - 00:59 AM.
     *
  */
 
@@ -42,6 +42,7 @@
 
 #include "YAPS_Field.h"
 #include "YAPS_Util.h"
+
 
 
 const float Field::m_threshold_prob = 0.25;
@@ -209,90 +210,113 @@ Field::guessFieldType( const GU_Detail *mygdp )
         return Type::FIELD_NOT_SUPPORTED;
     if( mygdp->getNumPoints() == 0 )
         return Type::FIELD_NOT_SUPPORTED;
+    GU_PrimVolume *volume = 0;
+    GU_PrimVDB *vdb = 0;
+    GA_ROHandleS name(mygdp->findPrimitiveAttribute("name"));
+    UT_String vol_name, vol_name_1;
+
 
     // If there is no prims, we have a point cloud and assume is force field
+    // FIXME: mmmm no no, not assume this, expand it
     if( mygdp->getNumPrimitives() == 0 )
         return Type::FORCE;
 
     const GEO_Primitive *prim = mygdp->getGEOPrimitive(mygdp->primitiveOffset(0));
+    const GEO_Primitive *prim_1 = mygdp->getGEOPrimitive(mygdp->primitiveOffset(1));
     if ( !prim )
         return Type::FIELD_NOT_SUPPORTED;
-
     const int primtype = prim->getTypeId().get();
+    if ( primtype == GA_PRIMVOLUME )
+    {
+        volume = ( GU_PrimVolume* ) prim;
+    }
+    else
+    {
+        vdb = ( GU_PrimVDB* ) prim;
+    }
+    if( name.isValid() )
+    {
+        vol_name.harden(name.get( mygdp->primitiveOffset( 0 ) ));
+        vol_name_1.harden(name.get( mygdp->primitiveOffset( 1 ) ));
+    }
 
     const GeoType type  = getGeoType( mygdp );
     if( type == GeoType::GEO_NOT_SUPPORTED )
         return Type::FIELD_NOT_SUPPORTED;
 
+    std::cout << "Field geo type: " << int( type ) << std::endl;
+
 
     if ( type ==  GeoType::SDF)
     {
-        return Type::COLLISION;
+        std::cout << "Guess SDF field type" << std::endl;
+        if( name.isValid() )
+        {
+            if( !vol_name_1 )
+                return Type::COLLISION; // Cant guess from first vol, and there is no secondary vols, so return collision field by default
+            // Cant guess from first vol, use second:
+            else if( vol_name_1 == "collisionvel.x" )
+                return Type::COLLISION;
+            else if( vol_name_1 == "force.x" )
+                return Type::FORCE;
+            else if( vol_name_1 == "vel.x" )
+                return Type::ADVECT;
+        }
+        else
+            return Type::COLLISION; // Cant guess from name, so return collision field by default
     }
     else if ( type == GeoType::FOG )
     {
-        if ( primtype == GA_PRIMVOLUME )
+        std::cout << "Guess FOG field type" << std::endl;
+        if( name.isValid() )
         {
-            GU_PrimVolume *volume = ( GU_PrimVolume* ) prim;
-            if ( volume->isSDF( ) )
-                return Type::COLLISION;
-            GA_ROHandleS name(mygdp->findPrimitiveAttribute("name"));
-            if(name.isValid())
-            {
-                UT_String vol_name(name.get(volume->getMapOffset()));
-                if (vol_name.isstring())
-                {
-                    if(vol_name == "v.x" || vol_name == "vel.x")
-                    {
-                        return Type::ADVECT;
-                    }
-                    else if(vol_name == "force.x")
-                    {
-                        return Type::FORCE;
-                    }
-                    else
-                        return Type::DENSITY;
-                }
-            }
-            return Type::DENSITY;
-
+            std::cout << "Check first prim name for fog vol " << std::endl;
+            // First look into first prim
+            if( vol_name == "force" )
+                return Type::FORCE;
+            else if( vol_name == "vel" )
+                return Type::ADVECT;
+            else if( vol_name == "drag" )
+                return Type::DRAG;
+            else if( vol_name == "kill" )
+                return Type::KILL;
+            else if( vol_name == "density" || !vol_name_1 )
+                return Type::DENSITY; // Cant guess from first vol, and there is no secondary vols, so return density field by default
+            // Cant guess from first vol, use second:
+            else if( vol_name_1 == "force.x" )
+                return Type::FORCE;
+            else if( vol_name_1 == "vel.x" )
+                return Type::ADVECT;
         }
-        else if ( primtype == GA_PRIMVDB )
-        {
-            GU_PrimVDB *vdb = ( GU_PrimVDB* ) prim;
-            if ( vdb->isSDF( ) )
-                return Type::COLLISION;
-            GA_ROHandleS name(mygdp->findPrimitiveAttribute("name"));
-            if(name.isValid())
-            {
-                UT_String vol_name(name.get(vdb->getMapOffset()));
-                if (vol_name.isstring())
-                {
-                    if(vol_name == "v.x" || vol_name == "vel.x" || vol_name == "vel")
-                    {
-                        return Type::ADVECT;
-                    }
-                    else if(vol_name == "force.x" || vol_name == "force")
-                    {
-                        return Type::FORCE;
-                    }
-                    else
-                        return Type::DENSITY;
-                }
-            }
-            return Type::DENSITY;
+        else
+            return Type::DENSITY; // Cant guess from name, so return density field by default
 
-        }
     }
     else if ( type == GeoType::META || type == GeoType::PTC)
     {
-        // Metaballs and point cloud fields by default are considered force fields
-        return Type::FORCE;
+        // Metaballs by defautl are considered density fields
+        if( m_force_ref.isValid() )
+            return Type::FORCE;
+        else if( m_v_ref.isValid() )
+            return Type::ADVECT;
+        else if( m_drag_ref.isValid() )
+            return Type::DRAG;
+        else if( m_kill_ref.isValid() )
+            return Type::KILL;
+        else
+            return Type::DENSITY;
     }
     else if ( type == GeoType::POLY )
     {
-        // Polygons by default are considered collision fields
-        return Type::COLLISION;
+        // Polygons by default are considered kill fields
+        if( m_force_ref.isValid() )
+            return Type::FORCE;
+        else if( m_v_ref.isValid() )
+            return Type::ADVECT;
+        else if( m_drag_ref.isValid() )
+            return Type::DRAG;
+        else
+            return Type::KILL;
     }
 
     return Type::FIELD_NOT_SUPPORTED;
@@ -378,6 +402,7 @@ Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
     if( m_type == Type::FIELD_NOT_SUPPORTED )
         m_type = guessFieldType( m_pgdp );
     m_overalltype = getOverallType( m_type );
+    //std::cout << "Guessed field type: " << int(m_type) << std::endl;
 
     // Save groups
     if( primgrp )
@@ -463,13 +488,13 @@ Field::validateField()
     // If field setup failed
     //std::cout << "Field type: " << int(m_type) << ", Geo type: " << int(m_geo_type) << std::endl;
     if( m_type == Type::FIELD_NOT_SUPPORTED || m_geo_type == GeoType::GEO_NOT_SUPPORTED )
-        return m_isvalid;
+        return false;
 
     // Fields incompatibility
-    Type guessed_type = guessFieldType(m_pgdp);
+    //Type guessed_type = guessFieldType(m_pgdp);
     //std::cout << "Guessed field: " << int(guessed_type) << std::endl;
-    if( guessed_type == Type::FIELD_NOT_SUPPORTED )
-        return  m_isvalid;
+    //if( guessed_type == Type::FIELD_NOT_SUPPORTED )
+        //return  m_isvalid;
     //if( guessed_type == Type::COLLISION && m_type != Type::COLLISION )
         //return m_isvalid;
 
@@ -481,7 +506,7 @@ Field::validateField()
         //return m_isvalid;
 
     m_isvalid = true;
-    return m_isvalid;
+    return true;
 }
 
 
@@ -797,7 +822,7 @@ Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp,
         {
             calculateBBox2();
             // Flag for same topo
-            m_is_aux_same_topo = isSameTopology( m_pgdp, m_pgdp_aux1 );
+            m_is_aux_same_topo = YAPSUtils::isSameTopology( m_pgdp, m_pgdp_aux1 );
         }
     }
     else
@@ -827,7 +852,7 @@ Field::refreshGdpAux1FromSOP( const OP_Context &context )
     calculateBBox2();
 
     // Flag for same topo
-    m_is_aux_same_topo = isSameTopology( m_pgdp, m_pgdp_aux1 );
+    m_is_aux_same_topo = YAPSUtils::isSameTopology( m_pgdp, m_pgdp_aux1 );
 
     return m_pgdp_aux1 != 0;
 }
@@ -853,7 +878,7 @@ Field::refreshGdpAux2FromSOP( const OP_Context &context )
     calculateBBox2();
 
     // Flag for same topo
-    m_is_aux_same_topo = isSameTopology( m_pgdp, m_pgdp_aux2 );
+    m_is_aux_same_topo = YAPSUtils::isSameTopology( m_pgdp, m_pgdp_aux2 );
 
     return m_pgdp_aux1 != 0;
 }
@@ -861,7 +886,7 @@ Field::refreshGdpAux2FromSOP( const OP_Context &context )
     const GEO_Primitive* 
 Field::getCollisionVolumePrimitive(  )
 {
-    GEO_Primitive *prim = 0;
+    const GEO_Primitive *prim = 0;
 
     if( !isValid( ) )
         return 0;
@@ -872,8 +897,7 @@ Field::getCollisionVolumePrimitive(  )
         const GA_PrimitiveGroup *fieldgrp = 0;
 
         if( m_fieldgrp.isstring() )
-            fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ),
-                    1, 0, false, 0, true);
+            fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
 
         GA_ROHandleS name(m_pgdp->findPrimitiveAttribute("name"));
         if(name.isValid())
@@ -935,7 +959,7 @@ Field::getCollisionVolumePrimitive(  )
 const GEO_Primitive* 
 Field::getDensityVolumePrimitive( const char* alt_name  )
 {
-    GEO_Primitive *prim = 0;
+    const GEO_Primitive *prim = 0;
 
     if( !isValid( ) )
         return 0;
@@ -946,7 +970,7 @@ Field::getDensityVolumePrimitive( const char* alt_name  )
         const GA_PrimitiveGroup *fieldgrp = 0;
 
         if( m_fieldgrp.isstring() )
-            fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+            fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
 
         GA_ROHandleS name(m_pgdp->findPrimitiveAttribute("name"));
         if(name.isValid())
@@ -1001,6 +1025,7 @@ Field::getVelocityVolumePrimitive( const GEO_Primitive *prims[], bool get_first_
     if( !isValid( ) )
         return false;
 
+    //std::cout << "DEBUG" << std::endl;
     prims[0] = prims[1] = prims[2] = 0;
     m_mean_vector_vol_is_vdb = false;
     if( m_geo_type == GeoType::SDF ||  m_geo_type == GeoType::FOG )
@@ -1009,13 +1034,12 @@ Field::getVelocityVolumePrimitive( const GEO_Primitive *prims[], bool get_first_
         const GA_PrimitiveGroup *fieldvelgrp = 0;
 
         if( m_fieldvelgrp.isstring() )
-            fieldvelgrp = manager.parsePrimitiveGroups( 
-                    m_fieldvelgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+            fieldvelgrp  = manager.parsePrimitiveGroups( m_fieldvelgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
 
         GA_ROHandleS name(m_pgdp->findPrimitiveAttribute("name"));
         if(name.isValid())
         {
-            GEO_Primitive *prim;
+            const GEO_Primitive *prim;
             int i = 0;
             GA_FOR_ALL_GROUP_PRIMITIVES( m_pgdp, fieldvelgrp, prim )
             {
@@ -1218,12 +1242,12 @@ Field::getForceVolumePrimitive( const GEO_Primitive *prims[], bool get_first_if_
         const GA_PrimitiveGroup *fieldvelgrp = 0;
 
         if( m_fieldvelgrp.isstring() )
-            fieldvelgrp = manager.parsePrimitiveGroups( m_fieldvelgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+            fieldvelgrp  = manager.parsePrimitiveGroups( m_fieldvelgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
 
         GA_ROHandleS name(m_pgdp->findPrimitiveAttribute("name"));
         if(name.isValid())
         {
-            GEO_Primitive *prim;
+            const GEO_Primitive *prim;
             int i = 0;
             GA_FOR_ALL_GROUP_PRIMITIVES( m_pgdp, fieldvelgrp, prim )
             {
@@ -1474,7 +1498,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
                                     const_cast<GA_PrimitiveGroup*>(fieldgrp) );
                             if( !m_mballs_expr )
@@ -1506,11 +1530,11 @@ Field::getFieldData(  )
 
                             if( m_fieldgrp.isstring() )
                             {
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                                 if( m_pgdp_aux1 )
-                                    fieldgrp2 = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp_aux1 ), 1, 0, false, 0, true);
+                                    fieldgrp2 = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp_aux1 ) );
                                 if( m_pgdp_aux2 )
-                                    fieldgrp3 = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp_aux2 ), 1, 0, false, 0, true);
+                                    fieldgrp3 = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp_aux2 ) );
                             }
                             m_intersect->init( m_pgdp, fieldgrp );
                             if( m_pgdp_aux1 )
@@ -1648,7 +1672,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
                                     const_cast<GA_PrimitiveGroup*>(fieldgrp) );
                             if( !m_mballs_expr )
@@ -1672,9 +1696,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                            {
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
-                            }
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_intersect->init( m_pgdp, fieldgrp );
 
                             // TODO: Force attr is optional for poly field.
@@ -1693,14 +1715,12 @@ Field::getFieldData(  )
                         {
                             // Point cloud field
                             m_point_tree.build(m_pgdp);
-                            m_point_tree.ensureTreeBuilt();
+                            m_point_tree.buildIfNeeded();
 
                             // Check needed attributes
                             m_force_ref = m_pgdp->findPointAttribute( "force" );
                             if( m_force_ref.isValid( ) )
-                            {
                                 m_force_hnd.bind( m_force_ref.getAttribute( ) );
-                            }
                             else
                                 return false;
                             break;
@@ -1717,7 +1737,7 @@ Field::getFieldData(  )
             }
         case Type::ADVECT :
             {
-                //std::cout << "Try to get field data for a advect/vel field" << std::endl;
+                std::cout << "Try to get field data for a advect/vel field" << std::endl;
                 switch( m_geo_type )
                 {
                     case GeoType::SDF :
@@ -1752,7 +1772,7 @@ Field::getFieldData(  )
                     case GeoType::FOG :
                         {
                             // FOG vel field
-                            //std::cout << "Velocity field using fog volume" << std::endl;
+                            std::cout << "Velocity field using fog volume" << std::endl;
                             m_mean_vol_prim = getDensityVolumePrimitive( "vel" );
                             if( m_mean_vol_prim )
                             {
@@ -1767,7 +1787,7 @@ Field::getFieldData(  )
                             }
                             if( !getVelocityVolumePrimitive( m_mean_vector_vol_prims ) )
                                 return false;
-                            //std::cout << "Velocity field got volumes" << std::endl;
+                            std::cout << "Velocity field got volumes" << std::endl;
                             m_has_vector_vols = true;
                             if( m_mean_vector_vol_prims[0]->getTypeId() == GA_PRIMVOLUME )
                             {
@@ -1786,7 +1806,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
                                     const_cast<GA_PrimitiveGroup*>(fieldgrp) );
                             if( !m_mballs_expr )
@@ -1810,9 +1830,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                            {
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
-                            }
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_intersect->init( m_pgdp, fieldgrp );
 
                             m_v_ref = m_pgdp->findPointAttribute( "v" );
@@ -1828,7 +1846,7 @@ Field::getFieldData(  )
                         {
                             // Point cloud field
                             m_point_tree.build(m_pgdp);
-                            m_point_tree.ensureTreeBuilt();
+                            m_point_tree.buildIfNeeded();
 
                             // Check needed attributes
                             m_v_ref = m_pgdp->findPointAttribute( "v" );
@@ -1894,7 +1912,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
                                     const_cast<GA_PrimitiveGroup*>(fieldgrp) );
                             if( !m_mballs_expr )
@@ -1916,9 +1934,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                            {
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
-                            }
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_intersect->init( m_pgdp, fieldgrp );
 
                             m_drag_ref = m_pgdp->findPointAttribute( "drag" );
@@ -1932,7 +1948,7 @@ Field::getFieldData(  )
                         {
                             // Point cloud drag field
                             m_point_tree.build(m_pgdp);
-                            m_point_tree.ensureTreeBuilt();
+                            m_point_tree.buildIfNeeded();
 
                             // Check needed attributes
                             m_drag_ref = m_pgdp->findPointAttribute( "drag" );
@@ -1998,7 +2014,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
                                     const_cast<GA_PrimitiveGroup*>(fieldgrp) );
                             if( !m_mballs_expr )
@@ -2022,9 +2038,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                            {
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
-                            }
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_intersect->init( m_pgdp, fieldgrp );
 
                             m_kill_ref = m_pgdp->findPointAttribute( "kill" );
@@ -2040,7 +2054,7 @@ Field::getFieldData(  )
                         {
                             // Point cloud drag field
                             m_point_tree.build(m_pgdp);
-                            m_point_tree.ensureTreeBuilt();
+                            m_point_tree.buildIfNeeded();
 
                             // Check needed attributes
                             m_kill_ref = m_pgdp->findPointAttribute( "kill" );
@@ -2108,7 +2122,7 @@ Field::getFieldData(  )
                             const GA_PrimitiveGroup *fieldgrp = 0;
 
                             if( m_fieldgrp.isstring() )
-                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                                fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             m_mballs_expr = m_mballs.preCompute( const_cast<GU_Detail*>( m_pgdp ), 
                                     const_cast<GA_PrimitiveGroup*>(fieldgrp) );
                             if( !m_mballs_expr )
@@ -2194,7 +2208,7 @@ Field::fieldOutliner ( int indent )
         buf += buf2;
         GOP_Manager manager;
         const GA_PrimitiveGroup *fieldgrp = 0;
-        fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+        fieldgrp = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
         if( !fieldgrp || !fieldgrp->entries() )
         {
             buf2.sprintf( "%*cWARNING: group %s is empty\n", indent+4, ' ', m_fieldgrp.buffer() );
@@ -2264,7 +2278,7 @@ Field::fieldOutliner ( int indent )
                             buf += buf2;
                             GOP_Manager manager;
                             const GA_PrimitiveGroup *fieldvelgrp = 0;
-                            fieldvelgrp = manager.parsePrimitiveGroups( m_fieldvelgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            fieldvelgrp = manager.parsePrimitiveGroups( m_fieldvelgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             if( !fieldvelgrp || !fieldvelgrp->entries() )
                             {
                                 buf2.sprintf( "%*cWARNING: group %s is empty\n", indent+4, ' ', m_fieldgrp.buffer() );
@@ -2355,7 +2369,7 @@ Field::fieldOutliner ( int indent )
                             buf += buf2;
                             GOP_Manager manager;
                             const GA_PrimitiveGroup *fieldvelgrp = 0;
-                            fieldvelgrp = manager.parsePrimitiveGroups( m_fieldvelgrp, const_cast<GU_Detail*>( m_pgdp ), 1, 0, false, 0, true);
+                            fieldvelgrp = manager.parsePrimitiveGroups( m_fieldvelgrp,  GOP_Manager::GroupCreator ( m_pgdp  ) );
                             if( !fieldvelgrp || !fieldvelgrp->entries() )
                             {
                                 buf2.sprintf( "%*cWARNING: group %s is empty\n", indent+4, ' ', m_fieldgrp.buffer() );
@@ -2601,6 +2615,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
     UT_Vector3 colP(0.0, 0.0, 0.0);
     UT_Vector3 colN(0.0, 0.0, 0.0);
     UT_Vector3 colV(0.0, 0.0, 0.0);
+    UT_Vector3 colUVW( 0, 0, 0 );
     float vol_val;
     bool hasCollided = false; // has collision being detected?
     bool fixP = false; // needs collision solver fix current point position?
@@ -2949,7 +2964,6 @@ Field::solveFieldCollision ( ParticleProperties &properties )
         case GeoType::POLY :
             {
                 // Polygons collisions
-                UT_Vector3 colUVW( 0, 0, 0 );
                 const GEO_Primitive *colPrim = 0;
                 float colLift = 0;
                 UT_Vector3 dir( sample_pos - properties.initpos );
@@ -2963,13 +2977,13 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                 // perform collision detection
                 if( m_bbox.isValid() && m_bbox.isInside( properties.pos ) )
                 {
-                    if( solveRayCollision( properties.initpos, dir, m_intersect, colUVW, &colPrim ) )
+                    if( YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect, colUVW, &colPrim ) )
                     {
                         //std::cout << "Collision detected!" << std::endl;
                         hasCollided = true;
                         colLift = 1e-1F;
                     }
-                    else if( solveRayIsInside( sample_pos, m_intersect ) )
+                    else if( YAPSUtils::solveRayIsInside( sample_pos, m_intersect ) )
                     {
                         // Particle is inside so we have a miss collision
                         // check
@@ -2978,7 +2992,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                         dir =  sample_pos - properties.initpos;
                         float dist = 0;
                         if( m_is_aux_same_topo && m_intersect2 &&
-                                solveRayCollision( properties.initpos, dir, m_intersect2, colUVW, &colPrim ) )
+                                YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect2, colUVW, &colPrim ) )
                         {
                             //cout << "\tCollision with start geo detected!!" << endl;
                             hasCollided = true;
@@ -2989,7 +3003,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                         }
                         else if( m_is_aux_same_topo && getAccurate() && 
                                 isSecondayAuxiliaryGeoNeeded() && m_intersect3 &&
-                                solveRayCollision( properties.initpos, dir, m_intersect3, colUVW, &colPrim ) )
+                                YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect3, colUVW, &colPrim ) )
                         {
                             //cout << "\tCollision with start geo detected!!" << endl;
                             hasCollided = true;
@@ -2998,7 +3012,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                                     m_pgdp->primitiveOffset( colPrim->getMapIndex() ) );
                             colLift = 1e-1F;
                         }
-                        else if( solveRayMinPoint( sample_pos,  m_bbox.sizeMax(),
+                        else if( YAPSUtils::solveRayMinPoint( sample_pos,  m_bbox.sizeMax(),
                                     m_intersect, colUVW, dist, &colPrim) )
                         {
                             //cout << "\tMoving out from collision object!!" << endl;
@@ -3026,7 +3040,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                 // Collider bbox is not valid, so check collision
                 else if( !m_bbox.isValid() )
                 {
-                    if( solveRayCollision( properties.initpos, dir, m_intersect, colUVW, &colPrim ) )
+                    if( YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect, colUVW, &colPrim ) )
                     {
                         hasCollided = true;
                         colLift = 1e-1F;
@@ -3039,7 +3053,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                         //cout << "Miss collision check!!!: " << properties.id << endl;
                         //cout << "Init pos: " << properties.initpos << ", End pos: " << sample_pos
                             //<< ", Col vector: " << dir << endl;
-                        if( m_intersect2 && solveRayCollision( properties.initpos, dir, m_intersect2, colUVW, &colPrim ) )
+                        if( m_intersect2 && YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect2, colUVW, &colPrim ) )
                         {
                             //if( properties.id == 4 )
                             //cout << "\tCollision with start geo detected!!" << endl;
@@ -3050,7 +3064,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                             colLift = 1e-1F;
                         }
                         else if( getAccurate() && isSecondayAuxiliaryGeoNeeded() && m_intersect3 && 
-                                solveRayCollision( properties.initpos, dir, m_intersect3, colUVW, &colPrim ) )
+                                YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect3, colUVW, &colPrim ) )
                         {
                             //if( properties.id == 4 )
                             //cout << "\tCollision with previous geo detected!!" << endl;
@@ -3082,7 +3096,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                     if( m_has_N )
                     {
                         //if( !evaluateAttribAtPrim( colN, colPrim, colUVW, m_N_hnd.getAttribute( ) ) )
-                        if( !evaluateAttribAtPrim( colN, colPrim, colUVW, m_pgdp->findPointAttribute( "N" ) ) )
+                        if( !YAPSUtils::evaluateAttribAtPrim( colN, colPrim, colUVW, m_pgdp->findPointAttribute( "N" ) ) )
                         {
                             std::cout << "Error doing col normal interpolation" << std::endl;
                             return false;
@@ -3092,7 +3106,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                         colPrim->evaluateNormalVector( colN, colUVW.x(), colUVW.y() );
                     UT_Vector4 evalColP;
                     colPrim->evaluateInteriorPoint( evalColP, colUVW.x(), colUVW.y(), colUVW.z() );
-                    colP = evalColP;
+                    colP = UT_Vector3(evalColP) ;
                     //cout << "Collision point for particle " << properties.id << ": " << colP << endl;
                     // Add small lift to ensure point is not inside the prim
                     colP += colN * ( colLift + m_col_offset );
@@ -3100,7 +3114,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                     // Get collision velocity
                     if( m_has_v )
                     {
-                        if( !evaluateAttribAtPrim( colV, colPrim, colUVW, m_pgdp->findPointAttribute( "v" ) ) )
+                        if( !YAPSUtils::evaluateAttribAtPrim( colV, colPrim, colUVW, m_pgdp->findPointAttribute( "v" ) ) )
                         {
                             std::cout << "Error doing col vel interpolation" << std::endl;
                             std::cout << "Attribute for velocity: " <<  m_v_hnd.getAttribute( )->getName() << std::endl;
@@ -3133,12 +3147,15 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                 break;
             case BOUNCE:
                 // Update vel and pos
-                solveCollisionVel(properties, colN, m_col_bounciness, 
+                YAPSUtils::solveCollisionVel(properties, colN, m_col_bounciness, 
                         m_col_friction, m_seed, m_goalvel, m_col_roughness, &colV);
                 //cout << "Vol val: " << vol_val << ", Gradient: " << colN << endl;
                 //solveCollisionPos( properties.pos, colN, vol_val );
                 if( fixP )
                     properties.pos = colP;
+                properties.colP = colP;
+                properties.colN = colN;
+                properties.colUVW = colUVW;
                 break;
             case STICK:
                 // Update pos and vel, stop particle
@@ -3148,6 +3165,9 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                     properties.pos = colP;
                 //properties.vel.assign(0, 0, 0);
                 properties.vel = colV;
+                properties.colP  = colP;
+                properties.colN = colN;
+                properties.colUVW = colUVW;
                 properties.state |= STUCK;
                 properties.state &= ~MOVING;
                 break;
@@ -3339,19 +3359,19 @@ Field::solveForceField( ParticleProperties &properties )
                 float colLift = 0;
                 if( ( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) ) && !getFieldApply() )
                     return true;
-                bool is_inside = solveRayIsInside( sample_pos, m_intersect );
+                bool is_inside = YAPSUtils::solveRayIsInside( sample_pos, m_intersect );
                 if( is_inside && getFieldApply() == 1 )
                     return true;
                 else if( !is_inside && !getFieldApply() )
                     return true;
                 if( m_force_ref.isValid() || getFieldScaleByDist() )
                 {
-                    solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
+                    YAPSUtils::solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
                     if( getFieldScaleByDist() )
                         mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
                     if( m_force_ref.isValid() && colPrim && mask )
                     {
-                        if( !evaluateAttribAtPrim( force, colPrim, colUVW, m_force_ref.getAttribute() ) )
+                        if( !YAPSUtils::evaluateAttribAtPrim( force, colPrim, colUVW, m_force_ref.getAttribute() ) )
                             return false;
                     }
                 }
@@ -3569,19 +3589,19 @@ Field::solveAdvectField( ParticleProperties &properties )
                 float colLift = 0;
                 if( ( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) ) && !getFieldApply() )
                     return true;
-                bool is_inside = solveRayIsInside( sample_pos, m_intersect );
+                bool is_inside = YAPSUtils::solveRayIsInside( sample_pos, m_intersect );
                 if( is_inside && getFieldApply() == 1 )
                     return true;
                 else if( !is_inside && !getFieldApply() )
                     return true;
                 if( m_v_ref.isValid() || getFieldScaleByDist() )
                 {
-                    solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
+                    YAPSUtils::solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
                     if( getFieldScaleByDist() )
                         mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
                     if( m_v_ref.isValid() && colPrim && mask )
                     {
-                        if( !evaluateAttribAtPrim( vel, colPrim, colUVW, m_v_ref.getAttribute() ) )
+                        if( !YAPSUtils::evaluateAttribAtPrim( vel, colPrim, colUVW, m_v_ref.getAttribute() ) )
                             return false;
                     }
                 }
@@ -3732,19 +3752,19 @@ Field::solveDragField( ParticleProperties &properties )
                 float colLift = 0;
                 if( ( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) ) && !getFieldApply() )
                     return true;
-                bool is_inside = solveRayIsInside( sample_pos, m_intersect );
+                bool is_inside = YAPSUtils::solveRayIsInside( sample_pos, m_intersect );
                 if( is_inside && getFieldApply() == 1 )
                     return true;
                 else if( !is_inside && !getFieldApply() )
                     return true;
                 if( m_drag_ref.isValid() || getFieldScaleByDist() )
                 {
-                    solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
+                    YAPSUtils::solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
                     if( getFieldScaleByDist() )
                         mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
                     if( m_drag_ref.isValid() && colPrim && mask )
                     {
-                        if( !evaluateAttribAtPrimF( drag, colPrim, colUVW, m_drag_ref.getAttribute() ) )
+                        if( !YAPSUtils::evaluateAttribAtPrimF( drag, colPrim, colUVW, m_drag_ref.getAttribute() ) )
                             return false;
                     }
                 }
@@ -3895,19 +3915,19 @@ Field::solveKillField( ParticleProperties &properties )
                 float colLift = 0;
                 if( ( m_bbox.isValid() && !m_bbox.isInside( properties.pos ) ) && !getFieldApply() )
                     return true;
-                bool is_inside = solveRayIsInside( sample_pos, m_intersect );
+                bool is_inside = YAPSUtils::solveRayIsInside( sample_pos, m_intersect );
                 if( is_inside && getFieldApply() == 1 )
                     return true;
                 else if( !is_inside && !getFieldApply() )
                     return true;
                 if( m_kill_ref.isValid() || getFieldScaleByDist() )
                 {
-                    solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
+                    YAPSUtils::solveRayMinPoint( sample_pos,  m_bbox.sizeMax() * 2, m_intersect, colUVW, dist, &colPrim) ;
                     if( getFieldScaleByDist() )
                         mask = SYSfit( dist, 0, getFieldMaxDist(), 1, 0 );
                     if( m_kill_ref.isValid() && colPrim && mask )
                     {
-                        if( !evaluateAttribAtPrimF( kill, colPrim, colUVW, m_kill_ref.getAttribute() ) )
+                        if( !YAPSUtils::evaluateAttribAtPrimF( kill, colPrim, colUVW, m_kill_ref.getAttribute() ) )
                             return false;
                     }
                 }

@@ -10,7 +10,7 @@
  *
  * Created:	    November 06, 2014 - 11:03 AM
  *
- * Last Change: July 22, 2016 - 17:39 PM.
+ * Last Change: February 04, 2020 - 01:00 AM.
  *
  */
 
@@ -37,6 +37,7 @@ class UT_Ramp;
 /// - GEO_NOT_SUPPORTED: generic not detected/supported geo
 /// - SDF: signed distant field volume, level set
 /// - FOG: regular float volume
+/// - HEIGHFIELD: 2D float volume that represents heighfields for terrains
 /// - META: metaballs
 /// - POLY: surfaces, polygons, nurbs, polysoups, etc ...
 /// - PTC: point cloud
@@ -46,6 +47,7 @@ enum class GeoType : char
     GEO_NOT_SUPPORTED = 0,
     SDF,
     FOG,
+    TERRAIN,
     META,
     POLY,
     PTC
@@ -166,7 +168,7 @@ class Field
          *
          * @return Type
          */
-        static Type guessFieldType (const GU_Detail *mygdp) ;
+        Type guessFieldType ( const GU_Detail *mygdp ) ;
 
         /**
          * @brief Utility function to get field overall type
@@ -1177,7 +1179,7 @@ class Field
             * @var m_mballs_expr
             * Metaballs expression used to calculates metaballs density fields
          */
-        TS_MetaExpression *m_mballs_expr;
+        TS_MetaExpressionPtr m_mballs_expr;
 
         /**
             * @var m_intersect
