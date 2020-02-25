@@ -16,7 +16,7 @@
     *
     * Created:	    July 04, 2014 - 11:04 AM
     *
-    * Last Change: February 25, 2020 - 01:05 AM.
+    * Last Change: February 25, 2020 - 02:09 AM.
     *
  */
 
@@ -3525,6 +3525,7 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                         }
                     }
                     else {  }
+
                     // Check if created attribute is going to used for preview
                     if(!strcmp(atr->getName(), m_prevclrcustomattr_prm.buffer()))
                     {
@@ -3582,20 +3583,6 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                 }
 
             }
-            // Emit attribute handlers
-            // TODO: pasar el emit attributo al sistema que use ariba de refmap,
-            // para que se actualice automaticamente el source
-            m_emitters(index)->emitattrF_h.clear();
-            m_emitters(index)->emitattrI_h.clear();
-            std::cout << "Emitter attr: " <<  m_emitattr_prm( index ).buffer() << std::endl;
-            if(m_emitattr_prm( index ).length() > 0 && m_emitattr_prm( index ) == name ) {
-                if( atr->getTupleSize() == 1) {
-                    if(atr->getStorageClass() == GA_STORECLASS_FLOAT)
-                        m_emitters(index)->emitattrF_h.bind( atr );
-                    else if(atr->getStorageClass() == GA_STORECLASS_INT)
-                        m_emitters(index)->emitattrI_h.bind( atr );
-                }
-            }
         }
         // Outliner
         buf +="\n";
@@ -3604,6 +3591,32 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
         {
             m_outliner += buf;
             m_outliner += buf2;
+        }
+    }
+
+    // Update special attributes needed from source but not necessarily
+    // inherited
+    // Emit attribute handlers
+    if( m_emitattr_prm( index ).length() > 0 ) {
+        if(  (m_emitters(index)->emitattrF_h.isInvalid() && m_emitters(index)->emitattrI_h.isInvalid()) || m_emitters(index)->is_time_dependent )
+        {
+            GA_ROAttributeRef ref;
+            ref = m_emitattr_prm( index )->gdp->findPointAttribute( m_emitattr_prm( index ).buffer());
+            if( ref.isValid() ref.getTupleSize() == 1 ) {
+                std::cout << "Emitter attr: " <<  m_emitattr_prm( index ).buffer() << std::endl;
+                m_emitters(index)->emitattrF_h.clear();
+                m_emitters(index)->emitattrI_h.clear();
+                if(ref.getStorageClass() == GA_STORECLASS_FLOAT)
+                    m_emitters(index)->emitattrF_h.bind( atr );
+                else if(ref.getStorageClass() == GA_STORECLASS_INT)
+                    m_emitters(index)->emitattrI_h.bind( atr );
+            }
+            else {
+                UT_String errorMsg( "Cant map emit attribute ");
+                errorMsg += name;
+                addError(SOP_ATTRIBUTE_INVALID, errorMsg.buffer());
+                return false;
+            }
         }
     }
 
