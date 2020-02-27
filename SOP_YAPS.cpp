@@ -16,7 +16,7 @@
     *
     * Created:	    July 04, 2014 - 11:04 AM
     *
-    * Last Change: February 25, 2020 - 02:19 AM.
+    * Last Change: February 27, 2020 - 02:04 AM.
     *
  */
 
@@ -957,10 +957,10 @@ const char  *SOP_YAPS::m_start_help                 = "Set simulation start fram
     const char  *SOP_YAPS::m_emituseinput_help          = "Use first input as source for this emitter";
     const char  *SOP_YAPS::m_emitsoppath_help           = "Use this SOP geometry as source";
     const char  *SOP_YAPS::m_emittype_help              = "Emission type. All point emission types";
-    const char  *SOP_YAPS::m_emitrandom_help            = "Enable random point emission";
+    const char  *SOP_YAPS::m_emitrandom_help            = "Enable random point emission. Shuffles source points order when emitting";
     const char  *SOP_YAPS::m_birth_help                 = "Birth rate. Number of particles to create per simulation step";
     const char  *SOP_YAPS::m_emitattr_help              = "Attribute used to control probability of emission. Float and integer attributes allowed. Probability will be measured between [0, 1]";
-    const char  *SOP_YAPS::m_life_help                  = "How long thw particle will live (in seconds)";
+    const char  *SOP_YAPS::m_life_help                  = "How long the particle will live (in seconds)";
     const char  *SOP_YAPS::m_lifevar_help               = "Particles will live the number of seconds in Life expectancy, plus or minus this number of seconds. Use 0 for no variance.";
     const char  *SOP_YAPS::m_inheritvel_help            = "Scale amount of velocity to inherit from source point";
     const char  *SOP_YAPS::m_vel_help                   = "Add to inherit velocity.";
@@ -1089,7 +1089,8 @@ PRM_Conditional     SOP_YAPS::m_drag_disable("{ ignoredrag == 1 }");
 PRM_Conditional     SOP_YAPS::m_enableemit_disable("{ enableemitter_# == 0 }");
 PRM_Conditional     SOP_YAPS::m_emitsoppath_disable("{ enableemitter_# == 0 } { emituseinput_# == 1 }");
 PRM_Conditional     SOP_YAPS::m_emittypepoints_disable("{ enableemitter_# == 0 } { emittype_# != 0 }");
-PRM_Conditional     SOP_YAPS::m_emitrandom_disable("{ enableemitter_# == 0 } { emitrandom_# == 0 }");
+//PRM_Conditional     SOP_YAPS::m_emitrandom_disable("{ enableemitter_# == 0 } { emitrandom_# == 0 }");
+PRM_Conditional     SOP_YAPS::m_emitrandom_disable("{ enableemitter_# == 0 }");
 PRM_Conditional     SOP_YAPS::m_emittersgrpprefix_disable("{ emittersgrp == 0 }");
 PRM_Conditional     SOP_YAPS::m_enableprevclr_disable("{ enableprevclr == 0 }");
 PRM_Conditional     SOP_YAPS::m_prevclrcustomattr_disable("{ enableprevclr == 0 } { prevclrattr != 6 }");
@@ -1140,7 +1141,8 @@ SOP_YAPS::m_emitter_parms[] =
     PRM_Template(PRM_STRING_OPREF, PRM_TYPE_DYNAMIC_PATH, 1, &m_emitters_names[3], PRMzeroDefaults, 0, 0, 0, &PRM_SpareData::sopPath, 1, m_emitsoppath_help, &m_emitsoppath_disable), // Emitter SOP
     PRM_Template(PRM_INT_E,      1, &m_emitters_names[4], PRMzeroDefaults, &m_emittype_menu, 0, 0, 0, 1, m_emittype_help, &m_enableemit_disable), // Emission type
     PRM_Template(PRM_INT,    1, &m_emitters_names[5],  PRMtenDefaults,  0, 0, 0, 0, 1, m_birth_help, &m_emittypepoints_disable), // Birth Rate
-    PRM_Template(PRM_TOGGLE_E,      1, &m_emitters_names[6], PRMzeroDefaults, 0, 0, 0, 0, 1, m_emitrandom_help, &m_emittypepoints_disable), // Random emission
+    //PRM_Template(PRM_TOGGLE_E,      1, &m_emitters_names[6], PRMzeroDefaults, 0, 0, 0, 0, 1, m_emitrandom_help, &m_emittypepoints_disable), // Random emission
+    PRM_Template(PRM_TOGGLE_E,      1, &m_emitters_names[6], PRMzeroDefaults, 0, 0, 0, 0, 1, m_emitrandom_help, &m_enableemit_disable), // Random emission
     PRM_Template(PRM_STRING, 1, &m_emitters_names[7], &m_emitters_defaults[0], &m_emitterattrib_menu , 0, 0, 0, 1, m_emitattr_help, &m_emitrandom_disable), // Emitter attribute
     PRM_Template(PRM_FLT,    1, &m_emitters_names[8],  PRMtenDefaults, 0, &m_life_range, 0, 0, 1, m_life_help, &m_enableemit_disable), // Life
     PRM_Template(PRM_FLT,    1, &m_emitters_names[9],  PRMzeroDefaults, 0, &m_lifevar_range, 0, 0, 1, m_lifevar_help, &m_enableemit_disable), // Life variance
@@ -1643,14 +1645,14 @@ SOP_YAPS::emit (const double sampleTime)
         // Birth particles
         //
         uint birthamount = 0;
-        bool randomemit = false;
+        //bool randomemit = false;
         // Emit from points
         switch (m_emittype_prm(i))
         {
             case 0:
                 // Emit from Points
                 birthamount = m_birth_prm(i);
-                randomemit = m_emitrandom_prm(i);
+                //randomemit = m_emitrandom_prm(i);
                 break;
             case 1: 
                 // Emit from all points
@@ -1668,7 +1670,7 @@ SOP_YAPS::emit (const double sampleTime)
         }
         for (int pIt = 0; pIt < birthamount; pIt++)
         {
-            if(!birthParticle(i, sampleTime, randomemit))
+            if(!birthParticle(i, sampleTime, m_emitrandom_prm(i)))
                 return false;
         }
     }
@@ -2967,6 +2969,13 @@ bool
 SOP_YAPS::detectTerrainCollision ( ParticleProperties &properties ) 
 {
     float sampleval;
+    // First check particle is inside heightfield bbox
+    if( properties.pos.y() > m_terrain.bbox[3] || properties.pos.x() < m_terrain.bbox[0] || properties.pos.x() > m_terrain.bbox[1] || properties.pos.z() < m_terrain.bbox[4] || properties.pos.z() > m_terrain.bbox[5])
+
+    {
+        //std::cout << "Outside terrain bbox" << std::endl;
+        return false;
+    }
     //Get volume prim and sample heighfield
     GEO_PrimVolume *vol = (GEO_PrimVolume *)m_terrain.prim;
     sampleval = vol->getValue( properties.pos );
@@ -3374,8 +3383,6 @@ SOP_YAPS::updateEmitters( const uint sample, const OP_Context &start, const OP_C
     if( m_outputprofile_prm )
         m_timer.addTiming("Update emitters");
 
-
-
     for(int i = 0; i < m_emitters.entries(); i++)
     {
         if(!(m_emitters(i)->enable && m_enableemitter_prm(i)))
@@ -3384,53 +3391,6 @@ SOP_YAPS::updateEmitters( const uint sample, const OP_Context &start, const OP_C
         if( !updateEmitter( i, start, start_cur, sample  ) )
             return false;
     }
-
-
-
-    /*
-    for(int i = 0; i < m_emitters.entries(); i++)
-    {
-        if(!m_emitters(i)->accurateEmission && sample > 0)
-            continue;
-
-        if(!(m_emitters(i)->enable && m_enableemitter_prm(i)))
-            continue;
-
-        if(m_emituseinput_prm(i))
-        {
-            bool changed;
-            useInputSource(EMITTER, changed, false);
-        }
-        else
-        {
-            addExtraInput(m_emitters(i)->sopnode, OP_INTEREST_DATA); 
-        }
-
-        m_emitters(i)->gdp = m_emitters(i)->sopnode->getCookedGeo(const_cast<OP_Context&>(start));
-        if (m_emitters(i)->gdp == 0)
-        {
-            addError(SOP_ERR_INVALID_SRC, "");
-            return error();
-        }
-        // Emit attribute handlers
-        m_emitters(i)->emitattrF_h.clear();
-        m_emitters(i)->emitattrI_h.clear();
-        if(m_emitattr_prm(i).length() > 0)
-        {
-            GA_ROAttributeRef emitattr_r =  m_emitters(i)->gdp->findPointAttribute(m_emitattr_prm(i).buffer());
-            if(emitattr_r.isValid() && emitattr_r.getTupleSize() == 1)
-            {
-                if(emitattr_r.getStorageClass() == GA_STORECLASS_FLOAT)
-                    m_emitters(i)->emitattrF_h.bind(emitattr_r.getAttribute());
-                else if(emitattr_r.getStorageClass() == GA_STORECLASS_INT)
-                    m_emitters(i)->emitattrI_h.bind(emitattr_r.getAttribute());
-            }
-        }
-        // Update emitter
-        if(!updateEmitter(i))
-            return false;
-    }
-    */
 
     if( m_outputprofile_prm )
         m_timer.stopTimer("Update emitters");
@@ -3525,7 +3485,6 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                         }
                     }
                     else {  }
-
                     // Check if created attribute is going to used for preview
                     if(!strcmp(atr->getName(), m_prevclrcustomattr_prm.buffer()))
                     {
@@ -3541,6 +3500,8 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                 {
                     // Cd is a special case. It can already exists if preview
                     // color is used. In that case bind to srcCd attribute
+
+
                     if(!strncmp(atr->getName(), "Cd", 2) && m_enableprevclr_prm)
                     {
                         UT_String srcCdName("srcCd");
@@ -3581,7 +3542,6 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                     addError(SOP_ERR_INVALID_ATTRIBUTE_NAME, errorMsg.buffer());
                     return false;
                 }
-
             }
         }
         // Outliner
@@ -3598,26 +3558,24 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
     // inherited
     // Emit attribute handlers
     if( m_emitattr_prm( index ).length() > 0 ) {
-        if(  (m_emitters(index)->emitattrF_h.isInvalid() && m_emitters(index)->emitattrI_h.isInvalid()) || m_emitters(index)->is_time_dependent )
-        {
-            GA_ROAttributeRef ref;
-            ref = m_emitattr_prm( index )->gdp->findPointAttribute( m_emitattr_prm( index ).buffer());
-            if( ref.isValid() ref.getTupleSize() == 1 ) {
-                std::cout << "Emitter attr: " <<  m_emitattr_prm( index ).buffer() << std::endl;
-                m_emitters(index)->emitattrF_h.clear();
-                m_emitters(index)->emitattrI_h.clear();
-                if(ref.getStorageClass() == GA_STORECLASS_FLOAT)
-                    m_emitters(index)->emitattrF_h.bind( atr );
-                else if(ref.getStorageClass() == GA_STORECLASS_INT)
-                    m_emitters(index)->emitattrI_h.bind( atr );
-            }
-            else {
-                UT_String errorMsg( "Cant map emit attribute ");
-                errorMsg += name;
-                addError(SOP_ATTRIBUTE_INVALID, errorMsg.buffer());
-                return false;
-            }
+        GA_ROAttributeRef ref( m_emitters( index )->gdp->findPointAttribute( m_emitattr_prm( index ).buffer()) );
+        //ref = m_emitters( index )->gdp->findPointAttribute( m_emitattr_prm( index ).buffer());
+        if( ref.isValid() && ref.getTupleSize() == 1 ) {
+            //std::cout << "Emitter attr: " <<  m_emitattr_prm( index ).buffer() << std::endl;
+            m_emitters(index)->emitattrF_h.clear();
+            m_emitters(index)->emitattrI_h.clear();
+            if(ref.getStorageClass() == GA_STORECLASS_FLOAT)
+                m_emitters(index)->emitattrF_h.bind( ref.getAttribute() );
+            else if(ref.getStorageClass() == GA_STORECLASS_INT)
+                m_emitters(index)->emitattrI_h.bind( ref.getAttribute() );
         }
+        else {
+            UT_String errorMsg( "Can't emit from attribute: ");
+            errorMsg += m_emitattr_prm( index ).buffer();
+            addError(SOP_ATTRIBUTE_INVALID, errorMsg.buffer());
+            return false;
+        }
+
     }
 
     // Update inherited groups
@@ -3667,32 +3625,15 @@ SOP_YAPS::updateEmitter (const uint index, const OP_Context &start, const OP_Con
 
     err.sprintf("Emitter %d", index);
 
-    if(m_debug_prm > 2)
-        std::cout << "\t\t- Update emitter " << index << std::endl;
     
     Emitter *emitter = m_emitters( index );
 
-
-
-
-    /*
-    if(m_emituseinput_prm(index))
-    {
-        bool changed;
-        useInputSource(EMITTER, changed, false);
-    }
-    else
-    {
-        addExtraInput(emitter->sopnode, OP_INTEREST_DATA); 
-    }
-    */
-
-    // Only update emitter attributes handlers is geometry is new or is changing
+    // Only update emitter attributes handlers if geometry is new or is changing
     // along time
     if( emitter->is_time_dependent  && ( sample == 0 || emitter->accurateEmission  ) )
     {
-        if( m_debug_prm > 2 )
-            std::cout << "\t\t\t- Update emitter geometry" << std::endl;
+        if(m_debug_prm > 2)
+            std::cout << "\t\t- Update emitter " << index << std::endl;
         // Lock emitter handlers and get gdp.
         // This hasn't had an mpact in case emitter is not time dependent. Cooked
         // geo will be just the same and nde won't be recooked.
@@ -3726,30 +3667,12 @@ SOP_YAPS::updateEmitter (const uint index, const OP_Context &start, const OP_Con
 
             return error();
         }
-        // Emit attribute handlers
-        /*
-        emitter->emitattrF_h.clear();
-        emitter->emitattrI_h.clear();
-        std::cout << "Emitter attr: " <<  m_emitattr_prm( index ).buffer() << std::endl;
-        if(m_emitattr_prm( index ).length() > 0)
-        {
-            GA_ROAttributeRef emitattr_r =  
-                emitter->gdp->findPointAttribute(m_emitattr_prm( index ).buffer());
-            std::cout << "Emitter reference: " << emitattr_r.isValid() << std::endl;
-            if(emitattr_r.isValid() && emitattr_r.getTupleSize() == 1)
-            {
-                if(emitattr_r.getStorageClass() == GA_STORECLASS_FLOAT)
-                    emitter->emitattrF_h.bind(emitattr_r.getAttribute());
-                else if(emitattr_r.getStorageClass() == GA_STORECLASS_INT)
-                    emitter->emitattrI_h.bind(emitattr_r.getAttribute());
-            }
-        }
-        */
+
+        // Call generic updateEmitter
+        return updateEmitter( index );
     }
 
-
-    // Call generic updateEmitter
-    return updateEmitter( index );
+    return true;
 }
 
 bool 
@@ -4820,12 +4743,22 @@ SOP_YAPS::updateTerrain ( const OP_Context &start, const OP_Context &end )
     }
     m_terrain.prim = static_cast<const GEO_Primitive*>(m_terrain.gdp->getPrimitiveByIndex( m_terrain.primidx ));
 
+
     // Volume pos and xform
     GEO_PrimVolume *vol = (GEO_PrimVolume *)m_terrain.prim;
     m_terrain.pos = m_terrain.gdp->getPos3( vol->getPointOffset( 0  ) );
     GA_LocalIntrinsic intrinsicidx = vol->findIntrinsic ( "transform" );
     vol->getIntrinsic( intrinsicidx, m_terrain.xform );
     m_terrain.xform.invert();
+
+    // MaxHeight
+    intrinsicidx = vol->findIntrinsic ( "volumemaxvalue" );
+    vol->getIntrinsic( intrinsicidx, m_terrain.maxheight );
+
+    // Bbox
+    intrinsicidx = vol->findIntrinsic ( "bounds" );
+    vol->getIntrinsic( intrinsicidx, m_terrain.bbox, 6 );
+
 
     return true;
 }

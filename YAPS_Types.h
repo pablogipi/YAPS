@@ -4,7 +4,7 @@
     *
     * Created:	    November 12, 2014 - 12:22 PM
     *
-    * Last Change: February 20, 2020 - 01:12 AM.
+    * Last Change: February 27, 2020 - 01:56 AM.
     *
 */
 
@@ -184,6 +184,8 @@ struct Emitter
 // - pos: volume centroid position
 // - xform: volume primitive inverse intrinsic transform
 // - prim: Terrain volume primitive
+// - maxheight: heightfield max value
+// - bbox: heighfield bounding box
 // - bounciness: Terrain collision bounciness
 // - friction: Terrain collison friction
 // - roughness: Terrain collision roughness
@@ -197,6 +199,8 @@ struct Terrain
     UT_Vector3 pos;
     UT_Matrix3 xform;
     const GEO_Primitive *prim;
+    float maxheight;
+    fpreal64 bbox[6];
     float bounciness, friction, roughness;
 
     Terrain():

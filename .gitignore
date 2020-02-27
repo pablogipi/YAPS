@@ -3,7 +3,15 @@
 *.o
 *.so
 *.jpg
+*.dll
+*.lib
+*.exp
+*.pdb
+*.log
 tags
 *.tags
+GPATH
+GRTAGS
+GTAGS
 /backup
 
