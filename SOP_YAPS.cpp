@@ -16,7 +16,7 @@
     *
     * Created:	    July 04, 2014 - 11:04 AM
     *
-    * Last Change: February 27, 2020 - 02:04 AM.
+    * Last Change: March 04, 2020 - 00:41 AM.
     *
  */
 
@@ -425,10 +425,9 @@ SOP_YAPS::m_emittype_menu = PRM_ChoiceList((PRM_ChoiceListType)
 PRM_Item
 SOP_YAPS::m_collisiontype_menu_items[] = {
     PRM_Item("0",   "Autodetect"),
-    PRM_Item("1",   "Volume SDF"),
-    PRM_Item("2",   "Volume FOG"),
+    PRM_Item("1",   "Volume"),
+    PRM_Item("2",   "Surface"),
     PRM_Item("3",   "Metaballs"),
-    PRM_Item("4",   "Polygons"),
     PRM_Item(0),
 };
 PRM_ChoiceList
@@ -468,9 +467,9 @@ PRM_Item
 SOP_YAPS::m_fieldtype_menu_items[] = {
     PRM_Item("0",   "Autodetect"),
     PRM_Item("1",   "Volume"),
-    PRM_Item("3",   "Point cloud"),
+    PRM_Item("2",   "Surface"),
     PRM_Item("3",   "Metaballs"),
-    PRM_Item("4",   "Surface"),
+    PRM_Item("4",   "Points Cloud"),
     PRM_Item(0),
 };
 PRM_ChoiceList
@@ -480,7 +479,7 @@ SOP_YAPS::m_fieldtype_menu = PRM_ChoiceList((PRM_ChoiceListType)
 // Field behaviour
 PRM_Item
 SOP_YAPS::m_fieldbehaviour_menu_items[] = {
-    PRM_Item("0",   "Autodect"),
+    PRM_Item("0",   "Autodetect"),
     PRM_Item("1",   "Force"),
     PRM_Item("2",   "Advect"),
     PRM_Item("3",   "Drag"),
@@ -4320,8 +4319,8 @@ SOP_YAPS::addFields (OP_Context &context)
         Type field_type = Type::FIELD_NOT_SUPPORTED; 
         switch ( m_fieldbehaviour_prm(i) )
         {
-            // TODO: Add autodetect field based on volume names
             case 0:
+                // Autodetect
                 field_type = Type::FIELD_NOT_SUPPORTED;
                 break;
             case 1:
