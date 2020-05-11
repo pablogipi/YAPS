@@ -16,7 +16,7 @@
     *
     * Created:	    July 04, 2014 - 11:04 AM
     *
-    * Last Change: March 04, 2020 - 00:41 AM.
+    * Last Change: May 11, 2020 - 13:37 PM.
     *
  */
 
@@ -86,14 +86,14 @@ newSopOperator(OP_OperatorTable *table)
                 3,	// Maximum sources
                 0,  // No local vars
                 OP_FLAG_GENERATOR)); // Set this as anode that generates new data
-    const char *version =  "0.2.5";
+    const char *version =  "0.2.6";
     std::cout << std::endl << std::endl << "YAPS version: " << version << std::endl;
     std::cout << "Compiled on: " << BUILDSTAMP << std::endl;
 }
 
 // Version
-const char  *SOP_YAPS::m_version      = "0.2.5";
-const char  *SOP_YAPS::m_labelversion = "YAPS 0.2.5";
+const char  *SOP_YAPS::m_version      = "0.2.6";
+const char  *SOP_YAPS::m_labelversion = "YAPS 0.2.6";
 
 //
 // Parameters names
@@ -3624,7 +3624,6 @@ SOP_YAPS::updateEmitter (const uint index, const OP_Context &start, const OP_Con
 
     err.sprintf("Emitter %d", index);
 
-    
     Emitter *emitter = m_emitters( index );
 
     // Only update emitter attributes handlers if geometry is new or is changing
@@ -4069,7 +4068,10 @@ SOP_YAPS::updateColliders (const OP_Context &start, const OP_Context &end,
 {
     UT_String err;
     if(m_debug_prm > 1)
+    {
         std::cout << "\t- Updating colliders ..." << std::endl;
+        std::cout << "\t\t- At time: " << start_cur->getFloatFrame() << std::endl;
+    }
     if( m_outputprofile_prm )
         m_timer.addTiming("Update colliders");
     for(int i = 0; i < m_colliders.entries(); i++)
@@ -4077,17 +4079,6 @@ SOP_YAPS::updateColliders (const OP_Context &start, const OP_Context &end,
         err.sprintf("Collider %d ", i);
         if(!(m_colliders( i )->isEnable(  ) && m_enablecollider_prm(i)))
             continue;
-
-        if( !m_colliders( i )->isValid() )
-        {
-            UT_String path;
-            m_colliders( i )->getSOPNode()->getFullPath(path); 
-            err += "from ";
-            err += path;
-            err += "\nAre volumes named correctly? Is collision geometry being cooked correctly";
-            addWarning( SOP_ERR_INVALID_SRC, err.buffer() );
-            continue;
-        }
 
         // Update collider
         if( !updateCollider( i, start, end, sample, start_cur, end_cur, prev_cur ) )
@@ -4224,12 +4215,14 @@ SOP_YAPS::releaseColliders ( const unsigned sample, const bool force )
 {
     for(int i = 0; i < m_colliders.entries(); i++)
     {
-        //std::cout << "Release Collider " << i << std::endl;
+        //std::cout << "\t\tRelease Collider " << i << std::endl;
         if( !m_colliders( i )->releaseField( sample, force ) )
         {
             addError( SOP_ERR_INVALID_SRC, "" );
             return error();
         }
+        //if( !m_colliders( i )->isValid() )
+            //std::cout << "Collider invalid after release" << std::endl;
     }
     return true;
 }

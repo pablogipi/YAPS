@@ -3,7 +3,7 @@
 # Makefile for nmake
 #
 
-DSONAME = SOP_YAPS.dll   
+DSONAME = SOP_YAPS.dll
 SOURCES = SOP_YAPS.cpp YAPS_Field.cpp YAPS_Util.cpp
 
 INSTDIR = ./$(HOUDINI_MAJOR_RELEASE).$(HOUDINI_MINOR_RELEASE)
@@ -104,8 +104,8 @@ all: check_sources $(DSONAME) $(APPNAME)
 #
 !IFDEF ICONS
 icons:		$(ICONS)
-	if not exist $(INSTDIR)\config\Icons mkdir $(INSTDIR)\config\Icons
-	copy /Y $(ICONS) $(INSTDIR)\config\Icons
+	@if not exist $(INSTDIR)\config\Icons @mkdir $(INSTDIR)\config\Icons
+	@copy /Y $(ICONS) $(INSTDIR)\config\Icons
 !ELSE
 icons:
 !ENDIF
@@ -115,8 +115,8 @@ icons:
 #
 !IFDEF DSONAME
 install:	all icons
-	if not exist $(INSTDIR)\dso mkdir $(INSTDIR)\dso
-	copy /Y $(DSONAME) $(INSTDIR)\dso
+	@if not exist $(INSTDIR)\dso @mkdir $(INSTDIR)\dso
+	@copy /Y $(DSONAME) $(INSTDIR)\dso
 !ELSE
 install:	all icons
 !ENDIF

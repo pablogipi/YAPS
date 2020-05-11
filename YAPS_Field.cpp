@@ -13,7 +13,7 @@
     *
     * Created:	    November 06, 2014 - 11:04 AM
     *
-    * Last Change: March 04, 2020 - 01:05 AM.
+    * Last Change: May 11, 2020 - 13:27 PM.
     *
  */
 
@@ -775,7 +775,7 @@ Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp,
     // Load aux gdp if needed
     if( needAuxGdp && auxContext1)
     {
-        //cout << "load auxiliary geo at time: " << auxContext1->getFloatFrame() << endl;
+        //std::cout << "\t\tLoad auxiliary geo at time: " << auxContext1->getFloatFrame() << std::endl;
         m_pgdp_aux1_hnd = m_sopnode->getCookedGeoHandle( const_cast<OP_Context&>( *auxContext1 ) );
         if( !m_pgdp_aux1_hnd.isValid( ) )
         {
@@ -793,7 +793,7 @@ Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp,
     }
     if( needAuxGdp && auxContext2)
     {
-        //cout << "load secondary auxiliary geo at time: " << auxContext2->getFloatFrame() << endl;
+        //std::cout << "\t\tLoad secondary auxiliary geo at time: " << auxContext2->getFloatFrame() << std::endl;
         m_pgdp_aux2_hnd = m_sopnode->getCookedGeoHandle( const_cast<OP_Context&>( *auxContext2 ) );
         if( !m_pgdp_aux2_hnd.isValid( ) )
         {
@@ -811,7 +811,7 @@ Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp,
     }
 
     // Cook field geo for given context
-    //cout << "Load collision geo at time: " << context.getFloatFrame() << endl;
+    //std::cout << "\t\tLoad collision geo at time: " << context.getFloatFrame() << std::endl;
     m_pgdp_hnd = m_sopnode->getCookedGeoHandle( const_cast<OP_Context&>( context ) );
     if( !m_pgdp_hnd.isValid( ) )
     {
@@ -826,6 +826,7 @@ Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp,
         m_pgdp_hnd = GU_ConstDetailHandle();
         return false;
     }
+
 
     // Get field mean primitives
     if( m_pgdp )
@@ -857,6 +858,7 @@ Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp,
     else
         return false;
 
+    //std::cout << "\t\tAll loaded for collision geo" << std::endl;
     return true;
 }
 
@@ -4052,6 +4054,8 @@ Field::solveDensityField( ParticleProperties &properties )
                         return true; // Leave, field doesn't need to be evaluated
                     if( getFieldScaleByDist() )
                         mask = SYSfit( SYSabs( vol_val ), 0, getFieldMaxDist(), 1, 0 );
+                    // Invert grad for SDF volumes:
+                    grad *= -1;
                 }
 
                 break;
@@ -4106,8 +4110,8 @@ Field::solveDensityField( ParticleProperties &properties )
         properties.force += ( grad + getFieldDirection() ) * mask * getFieldScale();
     else
         properties.vel += ( grad + getFieldDirection() ) * mask * getFieldScale();
-    std::cout << "Vel mask: " << mask << std::endl;
-    std::cout << "\tAdvect added to particle: " <<  ( grad + getFieldDirection() ) * mask * getFieldScale() << std::endl;
+    //std::cout << "Vel mask: " << mask << std::endl;
+    //std::cout << "\tAdvect added to particle: " <<  ( grad + getFieldDirection() ) * mask * getFieldScale() << std::endl;
 
 
     return true;
@@ -4174,15 +4178,16 @@ Field::isSecondayAuxiliaryGeoNeeded() const
 bool 
 Field::releaseField ( const unsigned sample, const bool force )
 {
+    //std::cout << "Time depend: " << m_isTimeDep << ", sample: " << sample << ", Substeps: " << m_substeps << std::endl;
     if( !m_isTimeDep && !force )
         return true;
-    if ( !m_accurate && sample < m_substeps && !force )
+    if ( !m_accurate && (sample+1) < m_substeps && !force )
         return true;
 
     //std::cout << "Release field" << std::endl;
-    // TODO: Make a function tha checks if geo for the field is available, if not the
-    // node will be in warning state and the field wont be used. The idea is to
-    // avoid a possible crash
+    // TODO: this function needs to be smarter, I'm releasing all the data when
+    // actually the next frames data is needed for the next frame so I can just
+    // make the m_pgdp point to the next frame, and only release past data
 
     if( m_pgdp_hnd.isValid( ) )
     {
