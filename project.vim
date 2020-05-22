@@ -11,7 +11,8 @@ if &filetype == "cpp" || &filetype == "c"
         set tags+=/dev/share/hdk.tags
         set tags+=/dev/share/libstdc++.tags
         "Windows
-        set makeprg=nmake\ -f\ MakefileH17.nmake\ all
+        "set makeprg=nmake\ -f\ MakefileH17.nmake\ all
+        set makeprg=nmake\ -f\ Makefile.nmake\ all
     endif
 endif
 

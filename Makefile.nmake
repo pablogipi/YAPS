@@ -76,7 +76,8 @@ LINK = $(LINK:/=\)
 
 # Add debug info to build ( quick hack, should do release and debug builds
 # targets )
-#CXXFLAGS = $(CXXFLAGS) -Zi
+CXXFLAGS = $(CXXFLAGS) -Zi /DEBUG:FASTLINK 
+#OPTIMIZER = -O2 -DDEBUG -MD -EHsc -GR -bigobj
 
 #
 # Help

@@ -16,7 +16,7 @@
     *
     * Created:	    July 04, 2014 - 11:04 AM
     *
-    * Last Change: May 11, 2020 - 13:37 PM.
+    * Last Change: May 20, 2020 - 13:47 PM.
     *
  */
 
@@ -68,6 +68,8 @@
 #include "YAPS_Util.h"
 
 #include "profile.h"
+
+#include <iomanip>
 
 using pgp::Profile;
 using pgp::ProfileHDK;
@@ -1385,7 +1387,7 @@ SOP_YAPS::myConstructor(OP_Network *net, const char *name, OP_Operator *op)
 SOP_YAPS::SOP_YAPS(OP_Network *net, const char *name, OP_Operator *op)
 : SOP_Node(net, name, op),
     m_xformOrder(UT_XformOrder::SRT), m_groundN(0.0, 1.0, 0.0), m_particles_splitrange(0),
-    m_reset(false)
+    m_reset(false), m_persistent_subcollision_state(true)
 {
     //UT_String nodepath;
     //net->getPathWithSubnet( nodepath );
@@ -1811,8 +1813,7 @@ SOP_YAPS::processParticle(const GA_Offset ptOffset, const UT_JobInfo *info)
     // Collisions
     //
     bool hasCollided = false; // Is already collided with something
-    if ((properties.state & MOVING) == MOVING)
-    {
+    if ((properties.state & MOVING) == MOVING) {
         if( m_outputprofile_prm )
             m_timer.resumeTimer( "Solve particles collisions" );
         // Ground
@@ -1859,9 +1860,9 @@ SOP_YAPS::processParticle(const GA_Offset ptOffset, const UT_JobInfo *info)
         m_timer.resumeTimer( "Update particles" );
 
     if (hasCollided)
-        properties.state |= COLLIDED;
+        properties.state |= COLLIDED; // Set
     else
-        properties.state &= ~COLLIDED; 
+        properties.state &= ~COLLIDED;  // Unset
     if ((properties.state & DEATH) == DEATH)
         m_pDeadParticles_grp->addOffset(ptOffset); // The particle should die!
 
@@ -2169,7 +2170,7 @@ SOP_YAPS::cookMySop(OP_Context &context)
     OP_Context   end_context( context ); /// Frame end time context
     OP_Context   start_cur_context( context ); /// Sample start time context
     OP_Context   end_cur_context( context ); /// Sample end time context
-    OP_Context   prev_cur_context( context ); /// Sample previous time context
+    OP_Context   aux_cur_context( context ); /// Sample aux time context
 
 
 
@@ -2246,7 +2247,7 @@ SOP_YAPS::cookMySop(OP_Context &context)
             std::cout << std::endl << "################################################################" << std::endl;
             UT_String path;
             this->getFullPath(path); 
-            std::cout << "Start simulation for " << path << std::endl;
+            std::cout << std::endl << "Start simulation for " << path << std::endl;
         }
         //std::cout << ">>>>> Reseting Simulation <<<<<<" << std::endl;
         //std::cout << "Is GDP initialised? " << !isGdpCorrectlyInitialised() << std::endl;
@@ -2268,11 +2269,18 @@ SOP_YAPS::cookMySop(OP_Context &context)
         OP_Caller caller( this, context.getContextOptionsStack(), context.getContextOptions() ) ;
 
 
-        while(m_lastCookTime < m_now)
+        // Set precision for float number printing in cout
+        //std::cout << std::fixed << std::setprecision(6);
+        //while(m_lastCookTime < m_now)
+        // Convert to frames is more secure, sometimes I got time with periodic
+        // decimal values that are difficult to compare
+        while(chman->getFrame( m_lastCookTime ) < chman->getFrame( m_now ) )
         {
+            //std::cout << "Last cooked time: " << m_lastCookTime << ", Now time: " << m_now << std::endl;
+            //std::cout << "Last cooked frame: " << chman->getFrame( m_lastCookTime ) << ", Now frame: " << chman->getFrame( m_now ) << std::endl;
             if(m_debug_prm > 1)
             {
-                std::cout << "Start simulation step at frame/time: " << chman->getFrame(m_lastCookTime) 
+                std::cout << std::endl << "->Start simulation step at frame/time: " << chman->getFrame(m_lastCookTime) 
                     << "/" << m_lastCookTime << std::endl;
             }
             // Progress and cooking interruption
@@ -2294,23 +2302,25 @@ SOP_YAPS::cookMySop(OP_Context &context)
             // Update contexts
             start_context.setTime( m_lastCookTime );
             end_context.setTime( m_lastCookTime + ( m_tinc * m_substeps_prm ) );
-            for (int sample = 0; sample < m_substeps_prm; sample++)
+            for (m_sample = 0; m_sample < m_substeps_prm; m_sample++)
             {
                 UT_String label;
-                label.sprintf("Solving step %d", sample+1);
+                label.sprintf("Solving step %d", m_sample+1);
                 UT_AutoInterrupt        stepprogress(label.buffer(), pBoss);
 
-                if(m_debug_prm > 2)
+                if(m_debug_prm > 1)
                 {
-                    std::cout << "\tSolve substep " << sample << " at time: " << m_lastCookTime << std::endl;
+                    std::cout << std::endl << "\t->Solve substep " << m_sample << " at frame/time: " << chman->getFrame(m_lastCookTime) 
+                        << "/" << m_lastCookTime << std::endl;
                 }
                 // Update current contexts
                 context.setTime(m_lastCookTime);
                 start_cur_context.setTime( m_lastCookTime );
                 end_cur_context.setTime( m_lastCookTime + m_tinc );
-                prev_cur_context.setTime( m_lastCookTime - m_tinc );
-                if( prev_cur_context.getFrame( ) < m_start_prm )
-                    prev_cur_context.setTime( m_lastCookTime );
+                aux_cur_context.setTime( m_lastCookTime + (m_tinc*.5) ); // Middle sample
+                //aux_cur_context.setTime( m_lastCookTime - m_tinc );
+                //if( aux_cur_context.getFrame( ) < m_start_prm )
+                    //aux_cur_context.setTime( m_lastCookTime );
                 // Update parameters:
                 parmsdirty = updateParametersValues(m_lastCookTime );
                 // Test parms dirtiness
@@ -2319,17 +2329,17 @@ SOP_YAPS::cookMySop(OP_Context &context)
                 //
                 // Update inputs (emitters, colliders, fields ...)
                 //
-                if( !updateEmitters( sample, start_context, &start_cur_context ) )
+                if( !updateEmitters( m_sample, start_context, &start_cur_context ) )
                 {
                     return error();
                 }
-                if( !updateColliders( start_context, end_context, sample, &start_cur_context, 
-                            &end_cur_context, &prev_cur_context ) )
+                if( !updateColliders( start_context, end_context, m_sample, &start_cur_context, 
+                            &end_cur_context, &aux_cur_context ) )
                 {
                     return error();
                 }
-                if( !updateFields( start_context, end_context, sample, &start_cur_context, 
-                            &end_cur_context, &prev_cur_context ) )
+                if( !updateFields( start_context, end_context, m_sample, &start_cur_context, 
+                            &end_cur_context, &aux_cur_context ) )
                 {
                     return error();
                 }
@@ -2346,7 +2356,7 @@ SOP_YAPS::cookMySop(OP_Context &context)
                     break;
 
                 // Release simulation step resources
-                if( !timeStepGarbageCollector( sample ) )
+                if( !timeStepGarbageCollector( m_sample ) )
                 {
                     return error();
                 }
@@ -2460,12 +2470,13 @@ SOP_YAPS::cookMyGuide2(OP_Context &context)
                 continue;
             if( !m_colliders( i )->isValid() )
                 continue;
-            GU_Detail box;
-            m_colliders( i )->getBBox( bbox );
-            box.cube( bbox.xmin(), bbox.xmax(), bbox.ymin(), bbox.ymax(), bbox.zmin(), bbox.zmax(), 
-                    0, 0, 0, 0, 1);
+            if( m_colliders( i )->getBBox( bbox ) ) {
+                GU_Detail box;
+                box.cube( bbox.xmin(), bbox.xmax(), bbox.ymin(), bbox.ymax(), bbox.zmin(), bbox.zmax(), 
+                        0, 0, 0, 0, 1);
+                myGuide2->merge( box );
+            }
 
-            myGuide2->merge( box );
         }
         // Add fields bboxes
         for(int i = 0; i < m_fields.entries(); i++)
@@ -2824,7 +2835,7 @@ SOP_YAPS::updateParticleProperties (ParticleProperties &properties, const GA_Off
 }
 
 void 
-SOP_YAPS::updateParticleAttributes (const ParticleProperties &properties, 
+SOP_YAPS::updateParticleAttributes (ParticleProperties &properties, 
         const GA_Offset ptOffset, const UT_JobInfo *info)
 {
     m_age_h.set(ptOffset, properties.age);
@@ -2846,20 +2857,24 @@ SOP_YAPS::updateParticleAttributes (const ParticleProperties &properties,
         //m_born_h.set(ptOffset, (properties.state & BIRTH) == BIRTH ? 1 : 0);
         m_dead_h.set(ptOffset, int((properties.state & DEATH) == DEATH));
         m_stuck_h.set(ptOffset, int((properties.state & STUCK) == STUCK));
-        m_collided_h.set(ptOffset, int((properties.state & COLLIDED) == COLLIDED));
+        // collision state is update if not persistant in subframes is needed,
+        // or if between frames still there is no collision
+        if( !m_persistent_subcollision_state || ( m_sample > 0 && !m_collided_h.get(ptOffset )) )
+            m_collided_h.set(ptOffset, int((properties.state & COLLIDED) == COLLIDED)); 
         m_split_h.set(ptOffset, int((properties.state & SPLIT) == SPLIT));
     }
     // Collision
     if(m_collisionattrs_prm)
     {
         if(!m_stateattrs_prm) {
-            m_collided_h.set(ptOffset, int((properties.state & COLLIDED) == COLLIDED));
+            if( !m_persistent_subcollision_state || ( m_sample > 0 && !m_collided_h.get(ptOffset )) )
+                m_collided_h.set(ptOffset, int((properties.state & COLLIDED) == COLLIDED));
         }
         //int hascollided = m_hascollided_h.get(ptOffset);
         if(!m_hascollided_h.get(ptOffset) && (properties.state & COLLIDED) == COLLIDED) {
             m_hascollided_h.set(ptOffset, 1);
         }
-        // Only update collision data in the moment the colllision happens:
+        // Only update collision data in the moment the collision happens:
         if( (properties.state & COLLIDED) == COLLIDED) {
             m_colN_h.set(ptOffset, properties.colN);
             m_colP_h.set(ptOffset, properties.colP);
@@ -2867,6 +2882,12 @@ SOP_YAPS::updateParticleAttributes (const ParticleProperties &properties,
         }
 
     }
+    // FIXME: finish persistent collider state. 
+    // Correct collision state to make it persistent between subframes for the
+    // rest of the simulation step
+    if( m_persistent_subcollision_state && m_sample > 0 && m_collided_h.get(ptOffset) )
+        properties.state |= COLLIDED; // Set
+
     // Misc
     if(m_speed_prm)
         m_speed_h.set(ptOffset, properties.vel.length());
@@ -2884,7 +2905,7 @@ SOP_YAPS::updateParticleAttributes (const ParticleProperties &properties,
 }
 
 
-bool 
+bool
 SOP_YAPS::solveGroundCollision (ParticleProperties &properties, const float groundHeight)
 {
     if(m_groundbehaviour_prm == NOCOLLISION || m_groundbehaviour_prm == SPLIT)
@@ -2965,7 +2986,7 @@ SOP_YAPS::solveTerrainCollision (ParticleProperties &properties)
 }
 
 bool
-SOP_YAPS::detectTerrainCollision ( ParticleProperties &properties ) 
+SOP_YAPS::detectTerrainCollision ( ParticleProperties &properties )
 {
     float sampleval;
     // First check particle is inside heightfield bbox
@@ -4029,7 +4050,7 @@ SOP_YAPS::addColliders (OP_Context &context)
             return error();
         }
 
-        if( !collider->isValid() )
+        if( collider->isEnable() && !collider->isValid() )
         {
             msg.sprintf("Invalid collider %d. Is the collision geometry not supported?", i);
             err += "\nAre volumes named correctly? Is collision geometry being cooked correctly";
@@ -4040,6 +4061,7 @@ SOP_YAPS::addColliders (OP_Context &context)
             m_outliner += buf;
             continue;
         }
+
         if(m_debug_prm > 2)
         {
             UT_String path;
@@ -4051,9 +4073,11 @@ SOP_YAPS::addColliders (OP_Context &context)
         buf += m_colliders(i)->fieldOutliner(4);
         m_outliner += buf;
 
+        /*
        if( m_colliders( i )->isEnable() )
             if( !updateCollider( i ) )
                 return false;
+                */
     }
 
 
@@ -4064,13 +4088,13 @@ SOP_YAPS::addColliders (OP_Context &context)
 bool 
 SOP_YAPS::updateColliders (const OP_Context &start, const OP_Context &end, 
                 const uint sample, const OP_Context *start_cur, 
-                const OP_Context *end_cur, const OP_Context *prev_cur)
+                const OP_Context *end_cur, const OP_Context *aux_cur)
 {
     UT_String err;
     if(m_debug_prm > 1)
     {
         std::cout << "\t- Updating colliders ..." << std::endl;
-        std::cout << "\t\t- At time: " << start_cur->getFloatFrame() << std::endl;
+        //std::cout << "\t\t- At time: " << start_cur->getFloatFrame() << std::endl;
     }
     if( m_outputprofile_prm )
         m_timer.addTiming("Update colliders");
@@ -4081,7 +4105,7 @@ SOP_YAPS::updateColliders (const OP_Context &start, const OP_Context &end,
             continue;
 
         // Update collider
-        if( !updateCollider( i, start, end, sample, start_cur, end_cur, prev_cur ) )
+        if( !updateCollider( i, start, end, sample, start_cur, end_cur, aux_cur ) )
             return false;
     }
 
@@ -4114,7 +4138,7 @@ SOP_YAPS::updateCollider (const uint index, const GU_Detail *colliderGdp)
 bool 
 SOP_YAPS::updateCollider( const uint index, const OP_Context &start, const OP_Context &end,
                 const uint sample, const OP_Context *start_cur, 
-                const OP_Context *end_cur, const OP_Context *prev_cur )
+                const OP_Context *end_cur, const OP_Context *aux_cur )
 {
     if( m_debug_prm > 2 )
         std::cout << "\t\t- Update collider " << index << std::endl;
@@ -4122,13 +4146,15 @@ SOP_YAPS::updateCollider( const uint index, const OP_Context &start, const OP_Co
 
     OP_Context   start_cur_ctx( start ); /// Sample start time context
     OP_Context   end_cur_ctx( start ); /// Sample end time context
-    OP_Context   prev_cur_ctx( start ); /// Previous sample end time context
+    OP_Context   aux_cur_ctx( start ); /// Previous sample end time context
 
     start_cur_ctx.setTimeDep( true );
     end_cur_ctx.setTimeDep( true );
     start_cur_ctx.setTime( start.getTime( ) + ( sample * m_tinc ) );
     end_cur_ctx.setTime( start_cur_ctx.getTime( ) + m_tinc );
-    prev_cur_ctx.setTime( start_cur_ctx.getTime( ) - m_tinc );
+    aux_cur_ctx.setTime( start_cur_ctx.getTime( ) + (m_tinc*.5) );
+    //aux_cur_ctx.setTime( start_cur_ctx.getTime( ) - m_tinc );
+    //mid_cur_ctx.setTime( start_cur_ctx.getTime( ) - m_tinc );
 
     // Update colliders parameters
     m_colliders( index )->setEnable( m_enablecollider_prm( index ) );
@@ -4161,7 +4187,7 @@ SOP_YAPS::updateCollider( const uint index, const OP_Context &start, const OP_Co
             {
                 if( m_colliders( index )->isSecondayAuxiliaryGeoNeeded() ) 
                 {
-                    if (!m_colliders( index )->refreshGdpFromSOP( end_cur_ctx, true, &start_cur_ctx, &prev_cur_ctx ))
+                    if (!m_colliders( index )->refreshGdpFromSOP( end_cur_ctx, true, &start_cur_ctx, &aux_cur_ctx ))
                     {
                         addError( SOP_ERR_INVALID_SRC, "" );
                         return error();

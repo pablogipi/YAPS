@@ -257,6 +257,7 @@ class SOP_YAPS : public SOP_Node
         double            m_tinc;         // Simulation time increment. secsPerSample / substeps
         double            m_now;             // Current cook time
         double            m_nowframe;             // Current cook frame
+        int               m_sample; // Current subsample in simulation step. 0 first sample, greater for subsampling
         bool              m_reset;            // Whether or not to reset the system. Use to initialise many areas
         double            m_lastCookTime;    // Last cooked time
         uint              m_particleIndexIt;         // Index iterator to add particles id
@@ -371,6 +372,16 @@ class SOP_YAPS : public SOP_Node
             * Splitable range to index all particles in the system
          */
         GA_SplittableRange *m_particles_splitrange;
+
+        /**
+            * @var m_persistent_subcollision_state
+            * Whether or not keep collision state and atributes persisten across
+            * subframes.
+            * This will ensure at the end of the simulation step the latest
+            * collision is reported. Othewise if the last subframe is not a
+            * collision all info will be lost.
+         */
+        bool m_persistent_subcollision_state;
 
         // Groups
         /// This is the group of geometry to be manipulated by this SOP and cooked
@@ -626,7 +637,7 @@ class SOP_YAPS : public SOP_Node
             *
             * @return void
          */
-        void updateParticleAttributes (const ParticleProperties &properties, 
+        void updateParticleAttributes (ParticleProperties &properties, 
                 const GA_Offset ptOffset, const UT_JobInfo *info=0);
 
         /**
@@ -831,14 +842,14 @@ class SOP_YAPS : public SOP_Node
             * accurate colliders
             * @param end_cur current sample end time context. Optional only used for
             * accurate colliders
-            * @param prev_cur current sample previous time context. Optional only used for
+            * @param aux_cur current sample aux time context. Optional only used for
             * accurate colliders
             *
             * @return bool
          */
         bool updateColliders (const OP_Context &start, const OP_Context &end, 
                 const uint sample=0, const OP_Context *start_cur=0, 
-                const OP_Context *end_cur=0, const OP_Context *prev_cur=0);
+                const OP_Context *end_cur=0, const OP_Context *aux_cur=0);
 
         /**
             * @brief Update collider data 
@@ -876,14 +887,15 @@ class SOP_YAPS : public SOP_Node
             * accurate colliders
             * @param end_cur current sample end time context. Optional only used for
             * accurate colliders
-            * @param prev_cur current sample previous time context. Optional only used for
-            * accurate colliders
+            * @param aux_cur current sample aux time context. Optional only used for
+            * accurate colliders. For polygons, usually sample between
+            * start-end.
             *
             * @return bool
          */
         bool updateCollider ( const uint index, const OP_Context &start, const OP_Context &end,
                 const uint sample=0, const OP_Context *start_cur=0, 
-                const OP_Context *end_cur=0, const OP_Context *prev_cur=0 );
+                const OP_Context *end_cur=0, const OP_Context *aux_cur=0 );
 
 
         /**

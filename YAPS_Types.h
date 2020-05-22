@@ -4,7 +4,7 @@
     *
     * Created:	    November 12, 2014 - 12:22 PM
     *
-    * Last Change: February 27, 2020 - 01:56 AM.
+    * Last Change: May 15, 2020 - 13:48 PM.
     *
 */
 
@@ -25,20 +25,22 @@ class SOP_Node;
 // #####   DATA TYPES		    #########################################
 
 /// State
-/// - moving: particle is in motion, advection and forces are done
-/// - birth: particle has just born at this time
-/// - death: particle age has exceed particle life span.
-/// - stuck: particle is stuck, not affected by advection or forces
-/// - collided: particle has collided at this time
-/// - split: particle has splitted into new particles
+/// - MOVING: particle is in motion, advection and forces are done
+/// - BIRTH: particle has just born at this time
+/// - DEATH: particle age has exceed particle life span.
+/// - STUCK: particle is stuck, not affected by advection or forces
+/// - COLLIDED: particle has collided at this time
+/// - SUBCOLLIDED: particle persistent collision state across subframes
+/// - SPLITTED: particle has splitted into new particles
 enum State
 {
-    MOVING   = 1,
-    BIRTH    = 2,
-    DEATH    = 4,
-    STUCK    = 8,
-    COLLIDED = 16,
-    SPLITTED = 32
+    MOVING      = 1,
+    BIRTH       = 2,
+    DEATH       = 4,
+    STUCK       = 8,
+    COLLIDED    = 16,
+    SUBCOLLIDED = 32,
+    SPLITTED    = 64
 };
 
 /// Different collisions behaviours

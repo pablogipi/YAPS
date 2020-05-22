@@ -13,7 +13,7 @@
     *
     * Created:	    November 06, 2014 - 11:04 AM
     *
-    * Last Change: May 11, 2020 - 13:27 PM.
+    * Last Change: May 22, 2020 - 17:36 PM.
     *
  */
 
@@ -368,8 +368,8 @@ Field::Field( int substeps, double tinc )
     m_mballs_expr( 0 ), m_has_v( false ), m_intersect( 0 ), m_intersect2( 0 ), m_intersect3( 0 ), 
     m_fieldgrp( 0 ), m_fieldvelgrp( 0 ), m_field_scale( 1 ), m_isvalid( false ), 
     m_isTimeDep( false ), m_is_aux_same_topo( false ), 
-    m_pgdp_hnd( GU_ConstDetailHandle() ), m_pgdp_aux1_hnd( GU_ConstDetailHandle() ), 
-    m_pgdp_aux2_hnd( GU_ConstDetailHandle() ), m_tinc( tinc ), m_substeps( substeps )
+    m_pgdp_hnd( GU_DetailHandle() ), m_pgdp_aux1_hnd( GU_DetailHandle() ), 
+    m_pgdp_aux2_hnd( GU_DetailHandle() ), m_tinc( tinc ), m_substeps( substeps )
 {
     m_mean_vector_vol_prims[0] = m_mean_vector_vol_prims[1] = m_mean_vector_vol_prims[2] = 0;
 
@@ -384,8 +384,8 @@ Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
     m_mballs_expr( 0 ), m_has_v( false ), m_intersect( 0 ), m_intersect2( 0 ), m_intersect3( 0 ), 
     m_fieldgrp( 0 ), m_fieldvelgrp( 0 ), m_field_scale( 1 ), m_isvalid( false ), 
     m_isTimeDep( false ), m_is_aux_same_topo( false ), 
-    m_pgdp_hnd( gdpHnd ), m_pgdp_aux1_hnd( GU_ConstDetailHandle() ),
-    m_pgdp_aux2_hnd( GU_ConstDetailHandle() ), m_tinc( tinc ), m_substeps( substeps )
+    m_pgdp_hnd( gdpHnd ), m_pgdp_aux1_hnd( GU_DetailHandle() ),
+    m_pgdp_aux2_hnd( GU_DetailHandle() ), m_tinc( tinc ), m_substeps( substeps )
 {
     m_mean_vector_vol_prims[0] = m_mean_vector_vol_prims[1] = m_mean_vector_vol_prims[2] = 0;
     if( !m_pgdp_hnd.isValid( ) )
@@ -394,10 +394,11 @@ Field::Field(GU_ConstDetailHandle gdpHnd, Type field_type, int type_hint,
         return;
     }
     m_pgdp_hnd.addPreserveRequest();
-    m_pgdp = m_pgdp_hnd.readLock();
+    //m_pgdp = m_pgdp_hnd.readLock();
+    m_pgdp = m_pgdp_hnd.gdp();
     if( !m_pgdp )
     {
-        m_pgdp_hnd.unlock( m_pgdp );
+        //m_pgdp_hnd.unlock( m_pgdp );
         m_pgdp_hnd.removePreserveRequest();
         m_pgdp_hnd = GU_ConstDetailHandle();
         m_type = Type::FIELD_NOT_SUPPORTED;
@@ -583,7 +584,7 @@ Field::setEnable( bool enable )
 }
 
 bool 
-Field::isEnable(  )
+Field::isEnable(  ) const
 {
     return m_enable;
 }
@@ -607,7 +608,7 @@ Field::setSeed( unsigned seed )
 }
 
 unsigned 
-Field::getSeed(  )
+Field::getSeed(  ) const
 {
     return m_seed;
 }
@@ -619,7 +620,7 @@ Field::setGoalVel( float goalvel )
 }
 
 float
-Field::getGoalVel(  )
+Field::getGoalVel(  ) const
 {
     return m_goalvel;
 }
@@ -631,7 +632,7 @@ Field::setAccurate( bool accurate )
 }
 
 bool 
-Field::getAccurate(  )
+Field::getAccurate(  ) const
 {
     return m_accurate;
 }
@@ -643,7 +644,7 @@ Field::setInvert( bool invert )
 }
 
 bool 
-Field::getInvert(  )
+Field::getInvert(  ) const
 {
     return m_invert;
 }
@@ -655,7 +656,7 @@ Field::setBehaviour( int type )
 }
 
 int
-Field::getBehaviour(  )
+Field::getBehaviour(  ) const
 {
     return m_behaviour;
 }
@@ -772,38 +773,51 @@ bool
 Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp, 
                 const OP_Context *auxContext1, const OP_Context *auxContext2 )
 {
+
     // Load aux gdp if needed
     if( needAuxGdp && auxContext1)
     {
-        //std::cout << "\t\tLoad auxiliary geo at time: " << auxContext1->getFloatFrame() << std::endl;
-        m_pgdp_aux1_hnd = m_sopnode->getCookedGeoHandle( const_cast<OP_Context&>( *auxContext1 ) );
-        if( !m_pgdp_aux1_hnd.isValid( ) )
-        {
-            return false;
+        if( m_pgdp_hnd.isValid() ) {
+            //std::cout << "\t\t\tReuse field geo for auxiliary geo at time: " << auxContext1->getFloatFrame() << std::endl;
+            m_pgdp_aux1_hnd = m_pgdp_hnd;
+            m_pgdp_aux1 =m_pgdp;
+
         }
-        m_pgdp_aux1_hnd.addPreserveRequest();
-        m_pgdp_aux1 = m_pgdp_aux1_hnd.readLock();
-        if( !m_pgdp_aux1 )
-        {
-            m_pgdp_aux1_hnd.unlock( m_pgdp_aux1 );
-            m_pgdp_aux1_hnd.removePreserveRequest();
-            m_pgdp_aux1_hnd = GU_ConstDetailHandle();
-            return false;
+        else {
+            //std::cout << "\t\t\tLoad auxiliary geo at time: " << auxContext1->getFloatFrame() << std::endl;
+            m_pgdp_aux1_hnd = m_sopnode->getCookedGeoHandle( const_cast<OP_Context&>( *auxContext1 ) );
+            if( !m_pgdp_aux1_hnd.isValid( ) )
+            {
+                return false;
+            }
+            m_pgdp_aux1_hnd.addPreserveRequest();
+            //m_pgdp_aux1 = m_pgdp_aux1_hnd.readLock();
+            m_pgdp_aux1 = m_pgdp_aux1_hnd.gdp();
+            if( !m_pgdp_aux1 )
+            {
+                //m_pgdp_aux1_hnd.unlock( m_pgdp_aux1 );
+                m_pgdp_aux1_hnd.removePreserveRequest();
+                m_pgdp_aux1_hnd = GU_ConstDetailHandle();
+                return false;
+            }
         }
     }
+
+    // Load aux 2 gdp if needed
+    // Usually Aux 2 geo is sampled in between  aux1 and the default collision
+    // geo, which is usually at the end of the sample.
     if( needAuxGdp && auxContext2)
     {
-        //std::cout << "\t\tLoad secondary auxiliary geo at time: " << auxContext2->getFloatFrame() << std::endl;
+        //std::cout << "\t\t\tLoad secondary auxiliary geo at time: " << auxContext2->getFloatFrame() << std::endl;
         m_pgdp_aux2_hnd = m_sopnode->getCookedGeoHandle( const_cast<OP_Context&>( *auxContext2 ) );
-        if( !m_pgdp_aux2_hnd.isValid( ) )
-        {
+        if( !m_pgdp_aux2_hnd.isValid( ) ) {
             return false;
         }
         m_pgdp_aux2_hnd.addPreserveRequest();
-        m_pgdp_aux2 = m_pgdp_aux2_hnd.readLock();
-        if( !m_pgdp_aux2 )
-        {
-            m_pgdp_aux2_hnd.unlock( m_pgdp_aux2 );
+        //m_pgdp_aux2 = m_pgdp_aux2_hnd.readLock();
+        m_pgdp_aux2 = m_pgdp_aux2_hnd.gdp();
+        if( !m_pgdp_aux2 ) {
+            //m_pgdp_aux2_hnd.unlock( m_pgdp_aux2 );
             m_pgdp_aux2_hnd.removePreserveRequest();
             m_pgdp_aux2_hnd = GU_ConstDetailHandle();
             return false;
@@ -811,21 +825,25 @@ Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp,
     }
 
     // Cook field geo for given context
-    //std::cout << "\t\tLoad collision geo at time: " << context.getFloatFrame() << std::endl;
+    //std::cout << "\t\t\tLoad collision geo at time: " << context.getFloatFrame() << std::endl;
     m_pgdp_hnd = m_sopnode->getCookedGeoHandle( const_cast<OP_Context&>( context ) );
     if( !m_pgdp_hnd.isValid( ) )
     {
         return false;
     }
     m_pgdp_hnd.addPreserveRequest();
-    m_pgdp = m_pgdp_hnd.readLock();
+    //m_pgdp = m_pgdp_hnd.readLock();
+    m_pgdp = m_pgdp_hnd.gdp();
     if( !m_pgdp )
     {
-        m_pgdp_hnd.unlock( m_pgdp );
+        //m_pgdp_hnd.unlock( m_pgdp );
         m_pgdp_hnd.removePreserveRequest();
         m_pgdp_hnd = GU_ConstDetailHandle();
         return false;
     }
+
+    // DEBUG geo:
+    //std::cout << "\t\t\t\tGrid collider height: " << m_pgdp->getPos3(0)(1) << std::endl;
 
 
     // Get field mean primitives
@@ -858,7 +876,7 @@ Field::refreshGdpFromSOP( const OP_Context &context, bool needAuxGdp,
     else
         return false;
 
-    //std::cout << "\t\tAll loaded for collision geo" << std::endl;
+    //std::cout << "\t\t\tAll loaded for collision geo" << std::endl;
     return true;
 }
 
@@ -876,7 +894,7 @@ Field::refreshGdpAux1FromSOP( const OP_Context &context )
     {
         m_pgdp_aux1_hnd.unlock( 0 );
         m_pgdp_aux1_hnd.removePreserveRequest();
-        m_pgdp_aux1_hnd = GU_ConstDetailHandle();
+        m_pgdp_aux1_hnd = GU_DetailHandle();
         return false;
     }
 
@@ -902,7 +920,7 @@ Field::refreshGdpAux2FromSOP( const OP_Context &context )
     {
         m_pgdp_aux2_hnd.unlock( 0 );
         m_pgdp_aux2_hnd.removePreserveRequest();
-        m_pgdp_aux2_hnd = GU_ConstDetailHandle();
+        m_pgdp_aux2_hnd = GU_DetailHandle();
         return false;
     }
 
@@ -1542,6 +1560,10 @@ Field::getFieldData(  )
                         }
                     case GeoType::POLY :
                         {
+                            // TODO: make this smarter, as the look at the
+                            // refresh and release methods, data is preserved
+                            // across aux geo, intersect data should do the
+                            // same.
                             // Polygons collisions
                             // Create intersect cache
                             if( !m_intersect )
@@ -1563,13 +1585,34 @@ Field::getFieldData(  )
                                 if( m_pgdp_aux2 )
                                     fieldgrp3 = manager.parsePrimitiveGroups( m_fieldgrp,  GOP_Manager::GroupCreator ( m_pgdp_aux2 ) );
                             }
-                            m_intersect->init( m_pgdp, fieldgrp );
-                            if( m_pgdp_aux1 )
-                                m_intersect2->init( m_pgdp_aux1, fieldgrp2 );
-                            if( m_pgdp_aux2 )
-                            {
-                                m_intersect3->init( m_pgdp_aux2, fieldgrp3 );
+                            // Reuse cur cache if possible 
+                            // Aux2 and next current are  always rebuilt.
+                            bool use_cur_cache = false;
+
+                            //std::cout << "\t\t\tCan reuse Intersect cache for current geo? " << m_intersect->validForDetail( m_pgdp_aux1 ) << std::endl;
+                            if(  m_pgdp_aux1 &&  m_intersect && m_intersect->validForDetail( m_pgdp_aux1 )  ) {
+                                if( !m_intersect->isEmpty() ) {
+                                    //std::cout << "\t\t\tReuse Intersect cache from current geo in Aux 1" << std::endl;
+                                    m_intersect2 = m_intersect;
+                                    use_cur_cache = true;
+                                }
+                                else
+                                    m_intersect2->init( m_pgdp_aux1, fieldgrp2 );
                             }
+                            else
+                                m_intersect2->init( m_pgdp_aux1, fieldgrp2 );
+                            //if( m_pgdp_aux1_hnd.isValid() )
+                                    //m_intersect2->init( m_pgdp_aux1, fieldgrp2 );
+
+                            if( m_pgdp_aux2_hnd.isValid() )
+                                    m_intersect3->init( m_pgdp_aux2, fieldgrp3 );
+
+                            if( use_cur_cache )
+                                m_intersect = new GU_RayIntersect( m_pgdp, fieldgrp );
+                            else
+                                m_intersect->init( m_pgdp, fieldgrp );
+                            m_intersect->init( m_pgdp, fieldgrp );
+
 
                             // Check useful attributes
                             m_v_ref = m_pgdp->findPointAttribute( "v" );
@@ -2564,6 +2607,26 @@ Field::getBBox (  ) const
     return m_bbox;
 }
 
+bool 
+Field::getBBox ( UT_BoundingBox &bbox )
+{
+    //if( m_type == Type::COLLISION && m_geo_type == GeoType::POLY && m_pgdp_aux1_hnd.isValid() )
+        //return m_pgdp_aux1->getBBox( &bbox );
+    //else
+        //return m_pgdp->getBBox( &bbox );
+        ////bbox = m_bbox;
+    //if( m_pgdp_aux1_hnd.isValid()) {
+        //std::cout << "BBox from aux geo" << std::endl;
+        //return m_pgdp_aux1->getBBox( &bbox );
+    //}
+    if( m_pgdp_hnd.isValid()) {
+        //std::cout << "BBox from aux geo" << std::endl;
+        //std::cout << "\t\t\t\tGrid collider height: " << m_pgdp->getPos3(0)(1) << std::endl;
+        return m_pgdp->getBBox( &bbox );
+    }
+    return false;
+}
+
 const UT_BoundingBox& 
 Field::getBBox2 (  ) const
 {
@@ -3001,6 +3064,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                 // perform collision detection
                 if( m_bbox.isValid() && m_bbox.isInside( properties.pos ) )
                 {
+                    //std::cout << "Particle detected inside poly BBox" << std::endl;
                     if( YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect, colUVW, &colPrim ) )
                     {
                         //std::cout << "Collision detected!" << std::endl;
@@ -3064,15 +3128,17 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                 // Collider bbox is not valid, so check collision
                 else if( !m_bbox.isValid() )
                 {
+                    //std::cout << "Perform collision detection directly on geo, no BBox available" << std::endl;
                     if( YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect, colUVW, &colPrim ) )
                     {
+                        //std::cout << "Collision with end geo detected  geo for particle: " << properties.id << std::endl;
                         hasCollided = true;
                         colLift = 1e-1F;
                     }
                     else if( m_is_aux_same_topo )
                     {
                         //if( properties.id == 4 )
-                        //cout << "Testing against initial geo for particle: " << properties.id << endl;
+                        //std::cout << "Testing against initial geo for particle: " << properties.id << std::endl;
                         dir =  sample_pos - properties.initpos;
                         //cout << "Miss collision check!!!: " << properties.id << endl;
                         //cout << "Init pos: " << properties.initpos << ", End pos: " << sample_pos
@@ -3080,7 +3146,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                         if( m_intersect2 && YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect2, colUVW, &colPrim ) )
                         {
                             //if( properties.id == 4 )
-                            //cout << "\tCollision with start geo detected!!" << endl;
+                            //std::cout << "\tCollision with start geo detected!!" << std::endl;
                             hasCollided = true;
                             // Get prim with same index but from final geo
                             colPrim = m_pgdp->getGEOPrimitive( 
@@ -3091,7 +3157,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                                 YAPSUtils::solveRayCollision( properties.initpos, dir, m_intersect3, colUVW, &colPrim ) )
                         {
                             //if( properties.id == 4 )
-                            //cout << "\tCollision with previous geo detected!!" << endl;
+                            //std::cout << "\tCollision with aux2 geo detected!!" << std::endl;
                             hasCollided = true;
                             // Get prim with same index but from final geo
                             colPrim = m_pgdp->getGEOPrimitive( 
@@ -4157,7 +4223,7 @@ Field::isSecondayAuxiliaryGeoNeeded() const
                 {
                     case GeoType::POLY:
                         {
-                            return true;
+                            return getAccurate();
                             break;
                         }
                     default:
@@ -4189,44 +4255,54 @@ Field::releaseField ( const unsigned sample, const bool force )
     // actually the next frames data is needed for the next frame so I can just
     // make the m_pgdp point to the next frame, and only release past data
 
-    if( m_pgdp_hnd.isValid( ) )
+    if( !isAuxiliaryGeoNeeded() )
     {
-        if( m_pgdp_hnd.getPreserveRequest() )
-            m_pgdp_hnd.removePreserveRequest();
-        m_pgdp_hnd.unlock( m_pgdp );
-        m_pgdp_hnd = GU_ConstDetailHandle();
-        m_pgdp = 0;
-        if( m_intersect )
-            m_intersect->init();
-        m_point_tree.clear();
+        if( m_pgdp_hnd.isValid( ) )
+        {
+            //std::cout << "\t\t\tCollision geo released" << std::endl;
+            if( m_pgdp_hnd.getPreserveRequest() )
+                m_pgdp_hnd.removePreserveRequest();
+            //m_pgdp_hnd.unlock( m_pgdp );
+            m_pgdp_hnd = GU_ConstDetailHandle();
+            //m_pgdp_hnd.deleteGdp();
+            m_pgdp = 0;
+            if( m_intersect )
+                m_intersect->clear();
+                //m_intersect->init();
+            m_point_tree.clear();
+        }
     }
-    if( m_pgdp_aux1_hnd.isValid( ) )
+    if( !isSecondayAuxiliaryGeoNeeded() )
     {
-        if( m_pgdp_aux1_hnd.getPreserveRequest() )
-            m_pgdp_aux1_hnd.removePreserveRequest();
-        m_pgdp_aux1_hnd.unlock( m_pgdp_aux1 );
-        m_pgdp_aux1_hnd = GU_ConstDetailHandle();
-        m_pgdp_aux1 = 0;
-        if( m_intersect2 )
-            m_intersect2->init();
+        if( m_pgdp_aux1_hnd.isValid( ) )
+        {
+            //std::cout << "\t\t\tAux collision geo released" << std::endl;
+            if( m_pgdp_aux1_hnd.getPreserveRequest() )
+                m_pgdp_aux1_hnd.removePreserveRequest();
+            //m_pgdp_aux1_hnd.unlock( m_pgdp_aux1 );
+            m_pgdp_aux1_hnd = GU_ConstDetailHandle();
+            //m_pgdp_aux1_hnd.deleteGdp();
+            m_pgdp_aux1 = 0;
+            if( m_intersect2 )
+                m_intersect2->clear();
+                //m_intersect2->init();
+        }
     }
     if( m_pgdp_aux2_hnd.isValid( ) )
     {
+        //std::cout << "\t\t\tAux 2 Collision geo released" << std::endl;
         if( m_pgdp_aux2_hnd.getPreserveRequest() )
             m_pgdp_aux2_hnd.removePreserveRequest();
-        m_pgdp_aux2_hnd.unlock( m_pgdp_aux2 );
+        //m_pgdp_aux2_hnd.unlock( m_pgdp_aux2 );
         m_pgdp_aux2_hnd = GU_ConstDetailHandle();
+        //m_pgdp_aux2_hnd.deleteGdp();
         m_pgdp_aux2 = 0;
         if( m_intersect3 )
-            m_intersect3->init();
+            m_intersect3->clear();
+            //m_intersect3->init();
     }
 
     return true;
 
 }
 
-bool 
-Field::getBBox ( UT_BoundingBox &bbox )
-{
-    return m_pgdp->getBBox( &bbox );
-}

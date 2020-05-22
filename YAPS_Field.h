@@ -10,7 +10,7 @@
  *
  * Created:	    November 06, 2014 - 11:03 AM
  *
- * Last Change: February 04, 2020 - 01:00 AM.
+ * Last Change: May 18, 2020 - 13:48 PM.
  *
  */
 
@@ -278,7 +278,7 @@ class Field
          *
          * @return bool
          */
-        bool isEnable(  );
+        bool isEnable(  ) const;
 
         /**
          * @brief set field seed
@@ -294,7 +294,7 @@ class Field
          *
          * @return unsigned
          */
-        unsigned getSeed(  );
+        unsigned getSeed(  ) const;
 
         /**
          * @brief set field goal vel for particle
@@ -310,7 +310,7 @@ class Field
          *
          * @return float
          */
-        float getGoalVel(  );
+        float getGoalVel(  ) const;
 
         /**
          * @brief set whether or not field requires accurate geo
@@ -329,7 +329,7 @@ class Field
          *
          * @return bool
          */
-        bool getAccurate(  );
+        bool getAccurate(  ) const;
 
         /**
          * @brief set whether or not field requires invert values.
@@ -348,7 +348,7 @@ class Field
          *
          * @return bool
          */
-        bool getInvert(  );
+        bool getInvert(  ) const;
 
         /**
          * @brief set collision behaviour
@@ -374,7 +374,7 @@ class Field
          *
          * @return int
          */
-        int getBehaviour(  );
+        int getBehaviour(  ) const;
 
         /**
          * @brief set collision threshold
@@ -875,6 +875,15 @@ class Field
         const UT_BoundingBox& getBBox (  ) const;
 
         /**
+         * @brief Get bbox from field geo
+         *
+         * @param bbox where to save the bbox info
+         *
+         * @return bool
+         */
+        bool getBBox ( UT_BoundingBox &bbox );
+
+        /**
          * @brief get auxiliar geo bounding box 
          *
          * @return const UT_BoundingBox&
@@ -943,14 +952,6 @@ class Field
          */
         bool releaseField ( const unsigned sample=0, const bool force=false );
 
-        /**
-         * @brief Get bbox from field geo
-         *
-         * @param bbox where to save the bbox info
-         *
-         * @return bool
-         */
-        bool getBBox ( UT_BoundingBox &bbox );
 
 
 
