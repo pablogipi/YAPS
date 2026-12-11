@@ -40,6 +40,71 @@ struct ResetFlags
         visualization(false){}
 };
 
+/*! \class Cache
+ *  \brief Class for particle system cache
+ *
+ *  Implements cache for simulation, similar to what we have in the DOP_Network
+ *  node .
+ *  The cache is supposed to be sequential always.
+ *  A maximum size in frames or memory can be provided when created.
+ */
+class Cache
+{
+    public:
+        Cache();
+        Cache( uint max_frames, uint max_mem=0 ) {
+            m_max_size = max_frames;
+            m_max_mem = max_mem;
+        }
+        virtual ~Cache() {
+            m_cache.clear();
+        }
+
+        exint getCacheFirstFrame()  const {
+            return m_first_frame;
+        }
+
+        //exint getCacheLastFrame()  const {
+            //return m_last_frame;
+        //}
+
+        void reset() {
+            m_cache.clear();
+        }
+
+        const GU_DetailHandle getCurFrame( uint frame ) const {
+            const GU_DetailHandle hndl;
+            uint offset = frame = m_first_frame;
+
+            if ( frame < m_first_frame )
+                return hndl;
+            if( offset > m_cache.size() )
+                return hndl;
+
+            return m_cache[offset];
+        }
+
+        bool appendFrame ( const GU_Detail *cachegdp ) {
+            exint latest_cache_idx;
+            GU_Detail *cache_elm = new GU_Detail;
+            // TODO: todo create particle system prim if neded
+            latest_cache_idx = m_cache.append();
+            m_cache[latest_cache_idx].allocateAndSet( cache_elm, true );
+            m_cache[latest_cache_idx].gdpNC()->mergePoints( *cachegdp );
+
+            return true;
+
+        }
+
+
+    private:
+        exint m_first_frame; /*!< first frame in the cache */
+        //exint m_last_frame;  [>!< last frame in the cache <]
+        uint m_max_size; /*!< Maximum allowed size */
+        uint m_max_mem; /*!< Maximum allowed mem */
+        UT_Array<GU_DetailHandle> m_cache; /*!< cache storage */
+};
+
 
 class SOP_YAPS : public SOP_Node
 {
@@ -373,15 +438,18 @@ class SOP_YAPS : public SOP_Node
          */
         GA_SplittableRange *m_particles_splitrange;
 
+
         /**
-            * @var m_persistent_subcollision_state
-            * Whether or not keep collision state and atributes persisten across
-            * subframes.
-            * This will ensure at the end of the simulation step the latest
-            * collision is reported. Othewise if the last subframe is not a
-            * collision all info will be lost.
+            * @var m_domainOnverseXform
+            * Domain inverse transform
          */
-        bool m_persistent_subcollision_state;
+        // TODO: cache needs to be something more complex, a class, with this
+        // array of frames, what is the first and last frames cached, cache is
+        // always sequential, max size, functions to append new frame, retrieve
+        // cache from current frame, clear cache, return when there is no cached
+        // data, etc ...
+        //UT_Array<GU_DetailHandle> m_cache;
+        Cache m_cache;
 
         // Groups
         /// This is the group of geometry to be manipulated by this SOP and cooked
@@ -497,7 +565,7 @@ class SOP_YAPS : public SOP_Node
         static const char       *m_domainx_help, *m_domainnegx_help, *m_domainy_help, *m_domainnegy_help, *m_domainz_help, *m_domainnegz_help;
         static const char       *m_groundroughness_help, *m_groundbounciness_help, *m_groundfriction_help, *m_domainroughness_help, *m_domainbounciness_help, *m_domainfriction_help;
         static const char       *m_justborngrp_help, *m_emittersgrp_help, *m_emittersgrpprefix_help; 
-        static const char       *m_stateattrs_help, *m_collisionattrs_help, *m_speed_help;
+        static const char       *m_stateattrs_help, *m_collisionattrs_help, *m_collisionattrspersist_help, *m_speed_help;
         static const char       *m_seed_help, *m_maxparticles_help, *m_goalvel_help, *m_createpartprim_help, *m_debug_help;
         static const char       *m_nomulti_help;
         static const char       *m_ignoremass_help, *m_mass_help, *m_ignoredrag_help, *m_drag_help;
@@ -505,7 +573,7 @@ class SOP_YAPS : public SOP_Node
         static const char       *m_enableguides_help, *m_groundsize_help, *m_grounddiv_help, *m_domaindiv_help;
         static const char       *m_enableprevclr_help, *m_prevclrattr_help, *m_prevclrcustomattr_help, *m_prevclrattrremap_help, *m_prevclrramp_help;
                       
-        static UT_StringArray resetSystemParmsNames;
+        static UT_StringArray resetSystemParmsNames, resetSystemEmittersParmsNames, resetSystemCollidersParmsNames, resetSystemFieldsParmsNames;
         static UT_StringArray resetVisualizationParmsNames;
 
         // Disable
@@ -563,12 +631,15 @@ class SOP_YAPS : public SOP_Node
         UT_String               m_emittersgrpprefix_prm;
         float                   m_goalvel_prm, m_mass_prm, m_drag_prm;
         int                     m_ignoremass_prm, m_ignoredrag_prm, m_nomulti_prm;
-        int                     m_stateattrs_prm, m_collisionattrs_prm, m_speed_prm, m_createpartprim_prm;
+        bool                    m_stateattrs_prm, m_collisionattrs_prm, m_collisionattrspersist_prm, m_speed_prm, m_createpartprim_prm;
         int                     m_outputoutliner_prm, m_showoutliner_prm, m_outputprofile_prm;
         int                     m_enableprevclr_prm, m_prevclrattr_prm, m_prevclrattrremapmin_prm, m_prevclrattrremapmax_prm;
         int                     m_prevclrramppresets_prm; 
         UT_String               m_prevclrcustomattr_prm;
         UT_Ramp                 m_prevclrramp_prm;
+
+        // Colors
+        static const UT_Color   m_R, m_G, m_B, m_init_clr,  m_sim_clr, m_reset_clr;
 
         // For profiling
         ProfileHDK              m_timer; //Simple timer for profiling

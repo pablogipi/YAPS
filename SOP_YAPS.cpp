@@ -16,7 +16,7 @@
     *
     * Created:	    July 04, 2014 - 11:04 AM
     *
-    * Last Change: May 20, 2020 - 13:47 PM.
+    * Last Change: June 15, 2020 - 17:27 PM.
     *
  */
 
@@ -88,14 +88,22 @@ newSopOperator(OP_OperatorTable *table)
                 3,	// Maximum sources
                 0,  // No local vars
                 OP_FLAG_GENERATOR)); // Set this as anode that generates new data
-    const char *version =  "0.2.6";
+    const char *version =  "0.2.7";
     std::cout << std::endl << std::endl << "YAPS version: " << version << std::endl;
     std::cout << "Compiled on: " << BUILDSTAMP << std::endl;
 }
 
 // Version
-const char  *SOP_YAPS::m_version      = "0.2.6";
-const char  *SOP_YAPS::m_labelversion = "YAPS 0.2.6";
+const char  *SOP_YAPS::m_version      = "0.2.7";
+const char  *SOP_YAPS::m_labelversion = "YAPS 0.2.7";
+
+// Some colors
+const UT_Color SOP_YAPS::m_R( UT_RGB, 0.9, 0, 0 );
+const UT_Color SOP_YAPS::m_G( UT_RGB,0, 0.9, 0 );
+const UT_Color SOP_YAPS::m_B( UT_RGB,0, 0, 0.9 );
+const UT_Color SOP_YAPS::m_init_clr( UT_RGB,0, 0, 0.9 );
+const UT_Color SOP_YAPS::m_sim_clr( UT_RGB,0.29, 0.565, 0.886 );
+const UT_Color SOP_YAPS::m_reset_clr( UT_RGB,0.624, 0.329, 0.396 );
 
 //
 // Parameters names
@@ -240,12 +248,13 @@ SOP_YAPS::m_solver_names[] = {
 PRM_Name 
 SOP_YAPS::m_attributes_names[] = {
     PRM_Name( "attributes_switcher" ),
-    PRM_Name("stateattrs",             "State Attributes"),
-    PRM_Name("collisionattrs",         "Collisions Attributes"),
-    PRM_Name("speed",                  "Speed"),
-    PRM_Name("justborngrp",            "Just Born Group"),
-    PRM_Name("emittersgrp",            "Emitters Groups"),
-    PRM_Name("emittersgrpprefix",      "Emitters Groups Prefix"),
+    PRM_Name("stateattrs",            "State Attributes"),
+    PRM_Name("collisionattrs",        "Collisions Attributes"),
+    PRM_Name("collisionattrspersist", "SubFrames Persistant Collisions Attributes"),
+    PRM_Name("speed",                 "Speed"),
+    PRM_Name("justborngrp",           "Just Born Group"),
+    PRM_Name("emittersgrp",           "Emitters Groups"),
+    PRM_Name("emittersgrpprefix",     "Emitters Groups Prefix"),
 };
 
 // CVEX tab
@@ -373,7 +382,7 @@ SOP_YAPS::m_attributes_defaults[] = {
 
 PRM_Default 
 SOP_YAPS::m_attributesSwitcherDefaults[] = {
-    PRM_Default(3, "Attributes"), 
+    PRM_Default(4, "Attributes"), 
     PRM_Default(3, "Groups"), 
     PRM_Default(0, "CVEX"), 
 };
@@ -437,6 +446,7 @@ SOP_YAPS::m_collisiontype_menu = PRM_ChoiceList((PRM_ChoiceListType)
         (PRM_CHOICELIST_EXCLUSIVE | PRM_CHOICELIST_REPLACE), m_collisiontype_menu_items);
 
 // debug
+
 PRM_Item
 SOP_YAPS::m_debug_menu_items[] = {
     PRM_Item("0",   "No Debug Info"),
@@ -1038,6 +1048,7 @@ const char  *SOP_YAPS::m_start_help                 = "Set simulation start fram
 // Attributes tab
     const char  *SOP_YAPS::m_stateattrs_help            = "Create boolean attributes that represents different particle states. Explodes pstate bitmask";
     const char  *SOP_YAPS::m_collisionattrs_help        = "Attributes with information about collision suffered by the particle, see help to know more about what information is saved";
+    const char  *SOP_YAPS::m_collisionattrspersist_help = "Make collisions detected at subframes persist till the end of the simulated frame";
     const char  *SOP_YAPS::m_speed_help                 = "Stores velocity length/amount";
     // Groups
         const char  *SOP_YAPS::m_justborngrp_help       = "Create a group called justBorn for just created particles";
@@ -1265,11 +1276,12 @@ SOP_YAPS::myTemplateList[] = {
         PRM_Template(PRM_SWITCHER,	sizeof(m_attributesSwitcherDefaults) / sizeof(PRM_Default), &m_attributes_names[0], m_attributesSwitcherDefaults),
         PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[1], PRMzeroDefaults, 0, 0, 0, 0, 1, m_stateattrs_help, 0), // State attributes
         PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[2], PRMzeroDefaults, 0, 0, 0, 0, 1, m_collisionattrs_help, 0), // Collision attributes
-        PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[3], PRMzeroDefaults, 0, 0, 0, 0, 1, m_speed_help, 0), // Speed attribute
+        PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[3], PRMoneDefaults, 0, 0, 0, 0, 1, m_collisionattrspersist_help, 0), // Collision attributes
+        PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[4], PRMzeroDefaults, 0, 0, 0, 0, 1, m_speed_help, 0), // Speed attribute
         // Groups
-            PRM_Template(PRM_TOGGLE_E, 1, &m_attributes_names[4],  PRMzeroDefaults, 0, 0, 0, 0, 1, m_justborngrp_help, 0), // Create Just Born Group
-            PRM_Template(PRM_TOGGLE_E, 1, &m_attributes_names[5],  PRMzeroDefaults, 0, 0, 0, 0, 1, m_emittersgrp_help, 0), // Create Emitters Groups
-            PRM_Template(PRM_STRING, 1, &m_attributes_names[6],  &m_attributes_defaults[0], 0, 0, 0, 0, 1, m_emittersgrpprefix_help, &m_emittersgrpprefix_disable), // Emitters Groups Name Prefix
+            PRM_Template(PRM_TOGGLE_E, 1, &m_attributes_names[5],  PRMzeroDefaults, 0, 0, 0, 0, 1, m_justborngrp_help, 0), // Create Just Born Group
+            PRM_Template(PRM_TOGGLE_E, 1, &m_attributes_names[6],  PRMzeroDefaults, 0, 0, 0, 0, 1, m_emittersgrp_help, 0), // Create Emitters Groups
+            PRM_Template(PRM_STRING, 1, &m_attributes_names[7],  &m_attributes_defaults[0], 0, 0, 0, 0, 1, m_emittersgrpprefix_help, &m_emittersgrpprefix_disable), // Emitters Groups Name Prefix
         // CVEX parameters
     // Solver parameters
         PRM_Template(PRM_INT_E,    1, &m_solver_names[0],  PRMoneDefaults,  0, &m_substeps_range, 0, 0, 1, m_substeps_help, 0), // Substeps
@@ -1346,6 +1358,7 @@ UT_StringArray SOP_YAPS::resetSystemParmsNames(
         "domainfriction",
         "stateattrs",
         "collisionattrs",
+        "collisionattrspersist",
         "speed",
         "justborngrp",
         "emittersgrp",
@@ -1356,9 +1369,72 @@ UT_StringArray SOP_YAPS::resetSystemParmsNames(
         "ignoredrag",
         "drag",
         "maxparticles",
-        "debug",
+        //"debug",
         }
 );
+
+UT_StringArray SOP_YAPS::resetSystemEmittersParmsNames(
+        {
+        "enableemitter_#",
+        "emituseinput_#",
+        "emitsoppath_#",
+        "emittype_#",
+        "birth_#",
+        "emitrandom_#",
+        "emitattr_#",
+        "life_#",
+        "lifevar_#",
+        "inheritvel_#",
+        "vel_#",
+        "var_#",
+        "bounciness_#",
+        "friction_#",
+        "inheritattribs_#",
+        "inheritgroups_#",
+        "accurateemit_#",
+        }
+);
+
+UT_StringArray SOP_YAPS::resetSystemCollidersParmsNames(
+        {
+        "enablecollider_#",
+        "collideruseinput_#",
+        "collidersoppath_#",
+        "collisiontype_#",
+        "collisionbehaviour_#",
+        "collisiongrp_#",
+        "collisionvelgrp_#",
+        "collisionthreshold_#",
+        "collisionoffset_#",
+        "collisionroughness_#",
+        "collisionbounciness_#",
+        "collisionfriction_#",
+        "scalecolvel_#",
+        "invertcollider_#",
+        "accuratecollider_#",
+        }
+);
+
+UT_StringArray SOP_YAPS::resetSystemFieldsParmsNames(
+        {
+        "enablefield_#",
+        "fielduseinput_#",
+        "fieldsoppath_#",
+        "fieldtype_#",
+        "fieldbehaviour_#",
+        "fieldgrp_#",
+        "scalefield_#",
+        "fielddir_#",
+        "fieldadvecttype_#",
+        "fieldapply_#",
+        "fielddistscale_#",
+        "fieldmaxdist_#",
+        "fieldscaleramp_#",
+        "invertfield_#",
+        "accuratefield_#",
+        }
+);
+
 // Parameters that resets visualization
 UT_StringArray SOP_YAPS::resetVisualizationParmsNames(
         {
@@ -1387,7 +1463,7 @@ SOP_YAPS::myConstructor(OP_Network *net, const char *name, OP_Operator *op)
 SOP_YAPS::SOP_YAPS(OP_Network *net, const char *name, OP_Operator *op)
 : SOP_Node(net, name, op),
     m_xformOrder(UT_XformOrder::SRT), m_groundN(0.0, 1.0, 0.0), m_particles_splitrange(0),
-    m_reset(false), m_persistent_subcollision_state(true)
+    m_reset(false)
 {
     //UT_String nodepath;
     //net->getPathWithSubnet( nodepath );
@@ -1898,6 +1974,7 @@ SOP_YAPS::timeStep(double sampleTime)
     m_particles_range = gdp->getPointRange();
     m_particles_splitrange = new GA_SplittableRange(m_particles_range);
 
+
     processParticles();
     if(error() >= UT_ERROR_ABORT)
         return false;
@@ -2108,7 +2185,7 @@ SOP_YAPS::initSystem(OP_Context &context)
     // Reset
     //
     // Next operations are only done when a system reset is needed.
-    m_reset = m_nowframe == m_start_prm;
+    //m_reset = m_nowframe == m_start_prm;
     
     //
     // Add emitters
@@ -2137,6 +2214,12 @@ SOP_YAPS::initSystem(OP_Context &context)
     if(m_reset)
         if(!addTerrain( context ))
             return false;
+
+    //
+    // Init cache
+    //
+    m_cache.reset();
+
 
     // Show outliner
     if (m_reset && m_outputoutliner_prm)
@@ -2232,6 +2315,32 @@ SOP_YAPS::cookMySop(OP_Context &context)
         m_domainOnlyRotXform.invert(m_domainOnlyRotInverseXform);
     }
 
+
+    //std::cout << "Reset conditions:" << std::endl;
+    //std::cout << "Time: " <<  int( m_nowframe <= m_start_prm ) << std::endl;
+    //std::cout << "Gdp Initialised? " <<  !isGdpCorrectlyInitialised() << std::endl;
+    //std::cout << "Parms Dirty? " <<  m_parmsdirty.system << std::endl;
+
+    // Check if simulation needs to be reseted because some parameter changed
+    if( m_nowframe > m_start_prm && m_parmsdirty.system ) {
+        std::cout << "Force system reset state" << std::endl;
+        addWarning( SOP_MESSAGE, "Simulation needs reset" );
+        m_reset = true;
+        setColor( m_reset_clr );
+        unlockInputs();
+        return error();
+    }
+
+    /*
+    bool emitterchanged;
+    useInputSource(EMITTER, emitterchanged, false);
+    if( emitterchanged ) {
+        std::cout << "DEBUG - Emitter geo has changed!!!!" << std::endl;
+    }
+    */
+
+
+
     //
     // Init particle system or solve it
     //
@@ -2239,22 +2348,34 @@ SOP_YAPS::cookMySop(OP_Context &context)
     //
     // Reset particle system
     //
-    if (m_nowframe <= m_start_prm || !isGdpCorrectlyInitialised() || m_parmsdirty.system)
+    if (m_nowframe <= m_start_prm || !isGdpCorrectlyInitialised() || m_parmsdirty.system )
     {
         // Output simulation main settings
-        if (m_debug_prm > 0 && m_nowframe == m_start_prm)
+        if (m_debug_prm > 0)
         {
             std::cout << std::endl << "################################################################" << std::endl;
             UT_String path;
             this->getFullPath(path); 
             std::cout << std::endl << "Start simulation for " << path << std::endl;
         }
-        //std::cout << ">>>>> Reseting Simulation <<<<<<" << std::endl;
-        //std::cout << "Is GDP initialised? " << !isGdpCorrectlyInitialised() << std::endl;
-        //std::cout << "Is parms Dirty? " << m_parmsdirty.system << std::endl;
+        // Reset time, init system
         m_lastCookTime = chman->getTime(m_start_prm);
-        if (!initSystem(context))
+        start_context.setTime( m_lastCookTime );
+        m_now      = start_context.getTime();
+        m_nowframe = start_context.getFrame();
+        m_reset = true;
+        if (!initSystem(start_context))
             return error();
+        m_reset=false;
+        setColor( m_init_clr );
+    }
+
+    // Check if simulation needs to be computed:
+    if( m_reset ) {
+        std::cout << "Keep system reset state" << std::endl;
+        addWarning( SOP_MESSAGE, "Simulation needs reset" );
+        unlockInputs();
+        return error();
     }
 
     //
@@ -2266,7 +2387,8 @@ SOP_YAPS::cookMySop(OP_Context &context)
         // the CVEX context to properly set up dependencies to ourselves
         // Ie, if you refer to a point cloud on another SOP, this
         // SOP needs to recook when the referred to SOP is coooked.
-        OP_Caller caller( this, context.getContextOptionsStack(), context.getContextOptions() ) ;
+        //OP_Caller caller( this, context.getContextOptionsStack(), context.getContextOptions() ) ;
+        OP_Caller caller( this, start_context.getContextOptionsStack(), start_context.getContextOptions() ) ;
 
 
         // Set precision for float number printing in cout
@@ -2298,6 +2420,20 @@ SOP_YAPS::cookMySop(OP_Context &context)
                 m_timer.addTiming( "Solve particles collisions" );
                 m_timer.stopTimer( "Solve particles collisions" );
             }
+
+            //
+            // Init this frame cache.
+            //
+            // TODO: cache frame initialisation should be in a different
+            // function.
+            /*
+            exint latest_cache_idx;
+            GU_Detail *cache_elm = new GU_Detail;
+            // TODO: todo create particle system prim if neded
+            latest_cache_idx = m_cache.append();
+            m_cache[latest_cache_idx].allocateAndSet( cache_elm, true );
+            */
+
 
             // Update contexts
             start_context.setTime( m_lastCookTime );
@@ -2348,6 +2484,7 @@ SOP_YAPS::cookMySop(OP_Context &context)
                     return error();
                 }
 
+
                 //
                 // Simulation step
                 //
@@ -2367,6 +2504,13 @@ SOP_YAPS::cookMySop(OP_Context &context)
 
 
             }
+            //
+            // Save result to cache
+            //
+            //m_cache[latest_cache_idx].gdpNC()->mergePoints( *gdp );
+            //m_cache[latest_cache_idx].gdp()->info( std::cout, 15, true );
+            m_cache.appendFrame( gdp );
+
             // Output profile
             if(m_outputprofile_prm)
             {
@@ -2378,6 +2522,9 @@ SOP_YAPS::cookMySop(OP_Context &context)
             }
             if(progress.wasInterrupted())
                 break;
+
+            // Set Sim color
+            setColor( m_sim_clr );
 
         }
     }
@@ -2551,13 +2698,53 @@ SOP_YAPS::updateParametersValues (double now)
         //std::cout << "Check reset param: " <<  resetSystemParmsNames(i).buffer() << std::endl;
         if(isParmDirty(resetSystemParmsNames(i).buffer(), now)) {
             flags.system = true;
-            //std::cout << "Parameter forces reset" << std::endl;
+            //std::cout << "Parameter " << resetSystemParmsNames(i).buffer() << " forces reset" << std::endl;
             //break;
         }
     }
+    //for(int nemitter = 0; nemitter < m_emitters.entries(); nemitter++) {
+    for(int nemitter = 0; nemitter < evalInt("emitters", 0, 0); nemitter++) {
+        for (int i = 0; i < resetSystemEmittersParmsNames.entries(); i++) {
+            int ninst = nemitter + 1;
+            //std::cout << "Check reset param: " <<  resetSystemEmittersParmsNames(i).buffer() << ", Instance: " << ninst << std::endl;
+            if(isParmDirtyInst(resetSystemEmittersParmsNames(i).buffer(), &ninst, now)) {
+                flags.system = true;
+                //std::cout << "Parameter " << resetSystemEmittersParmsNames(i).buffer() << " forces reset" << std::endl;
+                //break;
+            }
+        }
+    }
+    //std::cout << "Numbers of colliders: " << m_colliders.entries() << std::endl;
+    //for(int ncollider = 0; ncollider < m_colliders.entries(); ncollider++) {
+    for(int ncollider = 0; ncollider < evalInt("colliders", 0, 0); ncollider++) {
+        for (int i = 0; i < resetSystemCollidersParmsNames.entries(); i++) {
+            int ninst = ncollider + 1;
+            //std::cout << "Check reset param: " << resetSystemCollidersParmsNames(i).buffer() << ", Instance: " << ninst << std::endl;
+            if(isParmDirtyInst(resetSystemCollidersParmsNames(i).buffer(), &ninst, now)) {
+                flags.system = true;
+                //std::cout << "Parameter " << resetSystemCollidersParmsNames(i).buffer() << " forces reset" << std::endl;
+                //break;
+            }
+        }
+    }
+    //for(int nfield = 0; nfield < m_fields.entries(); nfield++) {
+    for(int nfield = 0; nfield < evalInt("fields", 0, 0); nfield++) {
+        for (int i = 0; i < resetSystemFieldsParmsNames.entries(); i++) {
+            int ninst = nfield + 1;
+            //std::cout << "Check reset param: " <<
+            //resetSystemFieldsParmsNames(i).buffer() << ", Instance: " << ninst << std::endl;
+            if(isParmDirtyInst(resetSystemFieldsParmsNames(i).buffer(), &ninst, now)) {
+                flags.system = true;
+                //std::cout << "Parameter " << resetSystemFieldsParmsNames(i).buffer() << " forces reset" << std::endl;
+                //break;
+            }
+        }
+    }
+
     // Look for parameters that forces a visualization reset
     for (int i = 0; i < resetVisualizationParmsNames.entries(); i++) {
         if(isParmDirty(resetVisualizationParmsNames(i).buffer(), now)) {
+            //std::cout << "Parameter " << resetVisualizationParmsNames(i).buffer() << " forces visualization reset" << std::endl;
             flags.visualization = true;
             //break;
         }
@@ -2744,9 +2931,10 @@ SOP_YAPS::updateParametersValues (double now)
         m_showoutliner_prm   = evalInt("showoutliner", 0, 0);
         m_outputprofile_prm  = evalInt("outputprofile", 0, 0);
     // Attributes
-        m_stateattrs_prm     = evalInt("stateattrs", 0, 0);
-        m_collisionattrs_prm = evalInt("collisionattrs", 0, 0);
-        m_speed_prm          = evalInt("speed", 0, 0);
+        m_stateattrs_prm            = evalInt("stateattrs", 0, 0);
+        m_collisionattrs_prm        = evalInt("collisionattrs", 0, 0);
+        m_collisionattrspersist_prm = evalInt("collisionattrspersist", 0, 0);
+        m_speed_prm                 = evalInt("speed", 0, 0);
         // Groups
             m_justborngrp_prm  = evalInt("justborngrp", 0, 0);
             m_emittersgrp_prm  = evalInt("emittersgrp", 0, 0);
@@ -2859,7 +3047,7 @@ SOP_YAPS::updateParticleAttributes (ParticleProperties &properties,
         m_stuck_h.set(ptOffset, int((properties.state & STUCK) == STUCK));
         // collision state is update if not persistant in subframes is needed,
         // or if between frames still there is no collision
-        if( !m_persistent_subcollision_state || ( m_sample > 0 && !m_collided_h.get(ptOffset )) )
+        if( !m_collisionattrspersist_prm || ( m_sample > 0 && !m_collided_h.get(ptOffset )) )
             m_collided_h.set(ptOffset, int((properties.state & COLLIDED) == COLLIDED)); 
         m_split_h.set(ptOffset, int((properties.state & SPLIT) == SPLIT));
     }
@@ -2867,7 +3055,7 @@ SOP_YAPS::updateParticleAttributes (ParticleProperties &properties,
     if(m_collisionattrs_prm)
     {
         if(!m_stateattrs_prm) {
-            if( !m_persistent_subcollision_state || ( m_sample > 0 && !m_collided_h.get(ptOffset )) )
+            if( !m_collisionattrspersist_prm || ( m_sample > 0 && !m_collided_h.get(ptOffset )) )
                 m_collided_h.set(ptOffset, int((properties.state & COLLIDED) == COLLIDED));
         }
         //int hascollided = m_hascollided_h.get(ptOffset);
@@ -2885,7 +3073,7 @@ SOP_YAPS::updateParticleAttributes (ParticleProperties &properties,
     // FIXME: finish persistent collider state. 
     // Correct collision state to make it persistent between subframes for the
     // rest of the simulation step
-    if( m_persistent_subcollision_state && m_sample > 0 && m_collided_h.get(ptOffset) )
+    if( m_collisionattrspersist_prm && m_sample > 0 && m_collided_h.get(ptOffset) )
         properties.state |= COLLIDED; // Set
 
     // Misc
@@ -2893,14 +3081,7 @@ SOP_YAPS::updateParticleAttributes (ParticleProperties &properties,
         m_speed_h.set(ptOffset, properties.vel.length());
     if(m_enableprevclr_prm)
     {
-        // Particle preview color needs to interpolate a color from a ramp
-        // parameter. Seems that this operations is not thread safe
-        // FIXME: check if this is still the case
-        //if( info )
-            //info->lock();
         setParticlePrevClr(ptOffset, properties);
-        //if( info )
-            //info->unlock();
     }
 }
 
@@ -3288,6 +3469,7 @@ SOP_YAPS::addEmitters(OP_Context &context)
             }
             bool changed;
             useInputSource(EMITTER, changed, false);
+
         }
         else
         {
@@ -3520,8 +3702,6 @@ SOP_YAPS::updateEmitter(const uint index, const GU_Detail *emitterGdp)
                 {
                     // Cd is a special case. It can already exists if preview
                     // color is used. In that case bind to srcCd attribute
-
-
                     if(!strncmp(atr->getName(), "Cd", 2) && m_enableprevclr_prm)
                     {
                         UT_String srcCdName("srcCd");
@@ -4003,7 +4183,7 @@ SOP_YAPS::addColliders (OP_Context &context)
                 // Init dummy collider
                 Field *collider = new Field( m_substeps_prm, m_tinc );
                 collider->setEnable( false );
-                m_colliders.insert(collider, i);
+                //m_colliders.insert(collider, i);
                 continue;
             }
             bool changed;
@@ -4017,7 +4197,7 @@ SOP_YAPS::addColliders (OP_Context &context)
                 // Init dummy collider
                 Field *collider = new Field( m_substeps_prm, m_tinc );
                 collider->setEnable( false );
-                m_colliders.insert(collider, i);
+                //m_colliders.insert(collider, i);
                 continue;
             }
             err += " ,collider from ";
@@ -4042,8 +4222,8 @@ SOP_YAPS::addColliders (OP_Context &context)
         collider->setEnable( enable );
         collider->setSOPNode( sopnode );
         collider->setTimeDep( collider->getSOPNode()->isTimeDependent( context ) );
-        // insert collider
-        m_colliders.insert(collider, i);
+        // Add collider
+        //m_colliders.insert(collider, i);
         if( !updateFieldParms( collider, i, true, true ) )
         {
             addError(SOP_ERR_INVALID_SRC, "");
@@ -4062,6 +4242,9 @@ SOP_YAPS::addColliders (OP_Context &context)
             continue;
         }
 
+        // Add collider
+        m_colliders.insert(collider, i);
+
         if(m_debug_prm > 2)
         {
             UT_String path;
@@ -4079,7 +4262,6 @@ SOP_YAPS::addColliders (OP_Context &context)
                 return false;
                 */
     }
-
 
     return true;
 }
@@ -4302,7 +4484,7 @@ SOP_YAPS::addFields (OP_Context &context)
                 // Init dummy field
                 Field *field = new Field( m_substeps_prm, m_tinc );
                 field->setEnable( false );
-                m_fields.insert(field, i);
+                //m_fields.insert(field, i);
                 continue;
             }
             bool changed;
@@ -4316,7 +4498,7 @@ SOP_YAPS::addFields (OP_Context &context)
                 // Init dummy field
                 Field *field = new Field( m_substeps_prm, m_tinc );
                 field->setEnable( false );
-                m_fields.insert(field, i);
+                //m_fields.insert(field, i);
                 continue;
             }
             err += " ,field from ";
@@ -4367,17 +4549,15 @@ SOP_YAPS::addFields (OP_Context &context)
         field->setEnable( enable );
         field->setSOPNode( sopnode );
         field->setTimeDep( field->getSOPNode()->isTimeDependent( context ) );
-        // insert collider
-        m_fields.insert( field, i );
         if( !updateFieldParms( field, i, false, true ) )
         {
             addError(SOP_ERR_INVALID_SRC, "");
             return error();
         }
 
-        if( !field->isValid() )
+        if( field->isEnable() && !field->isValid() )
         {
-            std::cout << "Invalid source!!!!!" << std::endl;
+            //std::cout << "Invalid source!!!!!" << std::endl;
             msg.sprintf("Invalid field %d. Is the field geometry not supported?", i);
             err += "\nAre volumes named correctly? Is field geometry being cooked correctly";
             addWarning( SOP_ERR_INVALID_SRC, err.buffer() );
@@ -4387,6 +4567,10 @@ SOP_YAPS::addFields (OP_Context &context)
             m_outliner += buf;
             continue;
         }
+
+        // insert field
+        m_fields.insert( field, i );
+
         if(m_debug_prm > 2)
         {
             UT_String path;
