@@ -1,18 +1,24 @@
-*.swp
-*~
+# build
+build/
 *.o
 *.so
-*.jpg
+*.dylib
 *.dll
 *.lib
 *.exp
 *.pdb
-*.log
+*.obj
+# editors / tags
+*.swp
+*~
 tags
-tag*
-*.tags
 GPATH
 GRTAGS
 GTAGS
-/backup
-
+.vscode/
+*.sublime-workspace
+# houdini
+*.hip_bak*
+backup/
+*.log
+__pycache__/
