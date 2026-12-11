@@ -16,6 +16,7 @@ include(YapsHoudini)
 # Build the old v0.2 SOP alongside the new verbs while we port and compare.
 option(YAPS_BUILD_LEGACY "Build the legacy YAPS v0.2 SOP (SOP_YAPS)" ON)
 
+add_subdirectory(src)
 if(YAPS_BUILD_LEGACY)
     add_subdirectory(legacy)
 endif()
