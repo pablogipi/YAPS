@@ -16,6 +16,7 @@
 #include <GA/GA_Handle.h>
 #include <GA/GA_Iterator.h>
 #include <GA/GA_SplittableRange.h>
+#include <GA/GA_PrimitiveTypes.h>
 #include <OP/OP_Operator.h>
 #include <OP/OP_OperatorTable.h>
 #include <PRM/PRM_TemplateBuilder.h>
@@ -127,7 +128,7 @@ findLevelSet(const GU_Detail *gdp)
     for (GA_Iterator it(gdp->getPrimitiveRange()); !it.atEnd(); ++it)
     {
         const GEO_Primitive *prim = gdp->getGEOPrimitive(*it);
-        if (prim->getTypeId() != GEO_PrimVDB::theTypeId())
+        if (prim->getTypeId() != GA_PRIMVDB)
             continue;
         auto vdb = static_cast<const GEO_PrimVDB *>(prim);
         auto grid = openvdb::gridConstPtrCast<openvdb::FloatGrid>(vdb->getConstGridPtr());
@@ -272,7 +273,7 @@ public:
 
     const SOP_NodeVerb *cookVerb() const override { return SOP_YapsAdvectVerb::theVerb.get(); }
 
-    const char *inputLabel(unsigned idx) const override
+    const char *inputLabel(OP_InputIdx idx) const override
     {
         return idx == 0 ? "Particles" : "Collider (level-set VDB)";
     }
