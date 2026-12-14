@@ -4214,7 +4214,7 @@ SOP_YAPS::addColliders (OP_Context &context)
                 // Init dummy collider
                 Field *collider = new Field( m_substeps_prm, m_tinc );
                 collider->setEnable( false );
-                //m_colliders.insert(collider, i);
+                m_colliders.append( collider ); // keep m_colliders(i) == collider parm i
                 continue;
             }
             bool changed;
@@ -4228,7 +4228,7 @@ SOP_YAPS::addColliders (OP_Context &context)
                 // Init dummy collider
                 Field *collider = new Field( m_substeps_prm, m_tinc );
                 collider->setEnable( false );
-                //m_colliders.insert(collider, i);
+                m_colliders.append( collider ); // keep m_colliders(i) == collider parm i
                 continue;
             }
             err += " ,collider from ";
@@ -4268,13 +4268,15 @@ SOP_YAPS::addColliders (OP_Context &context)
             addWarning( SOP_ERR_INVALID_SRC, err.buffer() );
             // Outliner
             buf.sprintf("%*c- %d:\n", 2, ' ', i);
-            buf += m_colliders(i)->fieldOutliner(4);
+            buf += collider->fieldOutliner(4); // was m_colliders(i): not added yet
             m_outliner += buf;
+            collider->setEnable( false );
+            m_colliders.append( collider ); // keep m_colliders(i) == collider parm i
             continue;
         }
 
         // Add collider
-        m_colliders.insert(collider, i);
+        m_colliders.append( collider );
 
         if(m_debug_prm > 2)
         {
@@ -4515,7 +4517,7 @@ SOP_YAPS::addFields (OP_Context &context)
                 // Init dummy field
                 Field *field = new Field( m_substeps_prm, m_tinc );
                 field->setEnable( false );
-                //m_fields.insert(field, i);
+                m_fields.append( field ); // keep m_fields(i) == field parm i
                 continue;
             }
             bool changed;
@@ -4529,7 +4531,7 @@ SOP_YAPS::addFields (OP_Context &context)
                 // Init dummy field
                 Field *field = new Field( m_substeps_prm, m_tinc );
                 field->setEnable( false );
-                //m_fields.insert(field, i);
+                m_fields.append( field ); // keep m_fields(i) == field parm i
                 continue;
             }
             err += " ,field from ";
@@ -4594,13 +4596,15 @@ SOP_YAPS::addFields (OP_Context &context)
             addWarning( SOP_ERR_INVALID_SRC, err.buffer() );
             // Outliner
             buf.sprintf("%*c- %d:\n", 2, ' ', i);
-            buf += m_fields(i)->fieldOutliner(4);
+            buf += field->fieldOutliner(4); // was m_fields(i): not added yet
             m_outliner += buf;
+            field->setEnable( false );
+            m_fields.append( field ); // keep m_fields(i) == field parm i
             continue;
         }
 
         // insert field
-        m_fields.insert( field, i );
+        m_fields.append( field );
 
         if(m_debug_prm > 2)
         {

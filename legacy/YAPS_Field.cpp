@@ -483,7 +483,8 @@ Field::~Field( )
     {
         if( m_pgdp_hnd.getPreserveRequest() )
             m_pgdp_hnd.removePreserveRequest();
-        m_pgdp_hnd.unlock( m_pgdp );
+        // No unlock(): the geometry is taken with gdp(), never readLock(), and
+        // unlocking a handle that isn't locked corrupts its lock count.
         m_pgdp_hnd = GU_ConstDetailHandle();
         m_pgdp = 0;
         m_point_tree.clear();
@@ -492,7 +493,6 @@ Field::~Field( )
     {
         if( m_pgdp_aux1_hnd.getPreserveRequest() )
             m_pgdp_aux1_hnd.removePreserveRequest();
-        m_pgdp_aux1_hnd.unlock( m_pgdp_aux1 );
         m_pgdp_aux1_hnd = GU_ConstDetailHandle();
         m_pgdp_aux1 = 0;
     }
@@ -500,7 +500,6 @@ Field::~Field( )
     {
         if( m_pgdp_aux2_hnd.getPreserveRequest() )
             m_pgdp_aux2_hnd.removePreserveRequest();
-        m_pgdp_aux2_hnd.unlock( m_pgdp_aux2 );
         m_pgdp_aux2_hnd = GU_ConstDetailHandle();
         m_pgdp_aux2 = 0;
     }
@@ -2846,24 +2845,26 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                     }
                 }
 
-                // Narrow-band VDB: deeper inside than the band, the values are a
-                // constant -background, so the gradient is zero (no push-out
-                // direction) and the distance is clamped. Fast particles that end
-                // a step there went straight through. Find where the step
-                // [initpos, pos] crosses the surface and use that point instead.
+                // VDB colliders: when the step started outside, place the particle
+                // where the step [initpos, pos] crosses the surface and take the
+                // normal there. Projecting from the end position (as for Houdini
+                // volumes) fails on narrow-band level sets: deeper than the band,
+                // values are a constant -background, so the gradient is zero and
+                // the distance is clamped, and near the band's inner edge both are
+                // unreliable. Particles that started inside keep the old projection.
                 bool colPOnStep = false;
-                if( hasCollided && vol_val < 0 && m_mean_vol_is_vdb
-                        && colN.length2() < 1e-12f )
+                if( hasCollided && vol_val < 0 && m_mean_vol_is_vdb )
                 {
                     GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                    // "Outside" includes the collision offset (inflated surface)
                     UT_Vector3 outside( properties.initpos );
-                    UT_Vector3 inside( sample_pos );
-                    if( vdb->getValueF( outside ) * inv >= 0 )
+                    UT_Vector3 inside( properties.pos );
+                    if( vdb->getValueF( outside ) * inv >= m_col_offset )
                     {
-                        for( int it = 0; it < 16; it++ )
+                        for( int it = 0; it < 20; it++ )
                         {
                             UT_Vector3 mid( ( outside + inside ) * 0.5f );
-                            if( vdb->getValueF( mid ) * inv >= 0 )
+                            if( vdb->getValueF( mid ) * inv >= m_col_offset )
                                 outside = mid;
                             else
                                 inside = mid;
@@ -2872,7 +2873,7 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                         if( colN.length2() < 1e-12f )
                             colN = properties.initpos - properties.pos; // back along the motion
                         colN.normalize();
-                        colP = outside + colN * m_col_offset;
+                        colP = outside;
                         colPOnStep = true;
                         fixP = true;
                     }
