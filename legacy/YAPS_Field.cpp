@@ -2778,7 +2778,9 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                         //hasOriginalPosCollided = ( vdb->getValueF( sample_pos ) * inv ) < 0;
                         colN = vdb->getGradient( sample_pos ) * inv ;
                         colN.normalize();
-                        sample_pos += colN * m_col_offset;
+                        // Same sign as the Houdini volume branch: sample
+                        // against the surface pushed out by the offset.
+                        sample_pos += colN * -m_col_offset;
                     }
                     vol_val = vdb->getValueF( sample_pos ) * inv ;
                     if( vol_val < 0 )
@@ -2844,8 +2846,40 @@ Field::solveFieldCollision ( ParticleProperties &properties )
                     }
                 }
 
+                // Narrow-band VDB: deeper inside than the band, the values are a
+                // constant -background, so the gradient is zero (no push-out
+                // direction) and the distance is clamped. Fast particles that end
+                // a step there went straight through. Find where the step
+                // [initpos, pos] crosses the surface and use that point instead.
+                bool colPOnStep = false;
+                if( hasCollided && vol_val < 0 && m_mean_vol_is_vdb
+                        && colN.length2() < 1e-12f )
+                {
+                    GEO_PrimVDB *vdb = (GEO_PrimVDB *)m_mean_vol_prim;
+                    UT_Vector3 outside( properties.initpos );
+                    UT_Vector3 inside( sample_pos );
+                    if( vdb->getValueF( outside ) * inv >= 0 )
+                    {
+                        for( int it = 0; it < 16; it++ )
+                        {
+                            UT_Vector3 mid( ( outside + inside ) * 0.5f );
+                            if( vdb->getValueF( mid ) * inv >= 0 )
+                                outside = mid;
+                            else
+                                inside = mid;
+                        }
+                        colN = vdb->getGradient( inside ) * inv;
+                        if( colN.length2() < 1e-12f )
+                            colN = properties.initpos - properties.pos; // back along the motion
+                        colN.normalize();
+                        colP = outside + colN * m_col_offset;
+                        colPOnStep = true;
+                        fixP = true;
+                    }
+                }
+
                 // Get collision position
-                if( hasCollided &&  vol_val < 0  )
+                if( hasCollided &&  vol_val < 0 && !colPOnStep )
                 {
                     colP = properties.pos + ( colN * ( -vol_val + m_col_offset ) );
                     fixP = true;
