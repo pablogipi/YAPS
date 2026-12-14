@@ -1464,7 +1464,7 @@ SOP_YAPS::myConstructor(OP_Network *net, const char *name, OP_Operator *op)
 SOP_YAPS::SOP_YAPS(OP_Network *net, const char *name, OP_Operator *op)
 : SOP_Node(net, name, op),
     m_xformOrder(UT_XformOrder::SRT), m_groundN(0.0, 1.0, 0.0), m_particles_splitrange(0),
-    m_guideparmsready(false), m_reset(false)
+    m_guideparmsready(false), m_simdetail(new GU_Detail), m_reset(false)
 {
     //UT_String nodepath;
     //net->getPathWithSubnet( nodepath );
@@ -2242,9 +2242,34 @@ SOP_YAPS::initSystem(OP_Context &context)
 
 }
 
+namespace {
+/// For the length of a cook, point the SOP's gdp at the node's own simulation
+/// detail; on the way out (every return path) restore the output detail and
+/// copy the simulation into it.
+struct SimDetailScope
+{
+    GU_Detail *&gdpRef;
+    GU_Detail  *out;
+    GU_Detail  *sim;
+    SimDetailScope( GU_Detail *&g, GU_Detail *s ) : gdpRef( g ), out( g ), sim( s )
+    {
+        gdpRef = sim;
+    }
+    ~SimDetailScope()
+    {
+        gdpRef = out;
+        if( out && sim )
+            out->duplicate( *sim );
+    }
+};
+}
+
 OP_ERROR
 SOP_YAPS::cookMySop(OP_Context &context)
 {
+    // Simulate in our own detail, not in the output one (see m_simdetail)
+    SimDetailScope simScope( gdp, m_simdetail.get() );
+
     /// Inputs changed flags
     ResetFlags   parmsdirty;
     /// Control user interruptions

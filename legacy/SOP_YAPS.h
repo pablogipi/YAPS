@@ -5,6 +5,7 @@
 #include <SOP/SOP_Node.h>
 
 #include "YAPS_Types.h"
+#include <memory>
 #include "profile.h"
 
 
@@ -325,6 +326,10 @@ class SOP_YAPS : public SOP_Node
         double            m_nowframe;             // Current cook frame
         int               m_sample; // Current subsample in simulation step. 0 first sample, greater for subsampling
         bool              m_guideparmsready;  // Parameters cached by a cook; guides use them
+        /// The simulation lives in this detail, owned by the node. Houdini may
+        /// give the SOP a different (empty) output detail on any cook, so the
+        /// output is a copy of this one, made at the end of every cook.
+        std::unique_ptr<GU_Detail> m_simdetail;
         bool              m_reset;            // Whether or not to reset the system. Use to initialise many areas
         double            m_lastCookTime;    // Last cooked time
         uint              m_particleIndexIt;         // Index iterator to add particles id
