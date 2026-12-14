@@ -325,7 +325,6 @@ class SOP_YAPS : public SOP_Node
         double            m_nowframe;             // Current cook frame
         int               m_sample; // Current subsample in simulation step. 0 first sample, greater for subsampling
         bool              m_guideparmsready;  // Parameters cached by a cook; guides use them
-        const GU_Detail  *m_simgdp;           // Detail the attribute handles/groups are bound to
         bool              m_reset;            // Whether or not to reset the system. Use to initialise many areas
         double            m_lastCookTime;    // Last cooked time
         uint              m_particleIndexIt;         // Index iterator to add particles id
@@ -672,11 +671,6 @@ class SOP_YAPS : public SOP_Node
         /// (time-dependent) parameters are expected to change and don't count.
         /// \p inst replaces '#' in multiparm names (1-based).
         bool isResetParmDirty (const char *name, int inst, double now);
-        /// Houdini can give the SOP a new output detail between cooks (e.g.
-        /// when a downstream node holds a preserve request on it). Rebind
-        /// every attribute handle, group and emitter attribute map to it.
-        /// Returns false if the new detail doesn't hold the simulation.
-        bool rebindDetail ();
 
         /**
             * @brief Whether the GDP is correctly initialised 

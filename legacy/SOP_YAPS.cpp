@@ -49,7 +49,6 @@
 #include <GU/GU_PrimVolume.h>
 
 #include <GEO/GEO_PrimPart.h>
-#include <GA/GA_Iterator.h>
 //#include <GEO/GEO_AttributeOwner.h>
 
 #include <GOP/GOP_Manager.h>
@@ -1465,7 +1464,7 @@ SOP_YAPS::myConstructor(OP_Network *net, const char *name, OP_Operator *op)
 SOP_YAPS::SOP_YAPS(OP_Network *net, const char *name, OP_Operator *op)
 : SOP_Node(net, name, op),
     m_xformOrder(UT_XformOrder::SRT), m_groundN(0.0, 1.0, 0.0), m_particles_splitrange(0),
-    m_guideparmsready(false), m_simgdp(0), m_reset(false)
+    m_guideparmsready(false), m_reset(false)
 {
     //UT_String nodepath;
     //net->getPathWithSubnet( nodepath );
@@ -2167,9 +2166,6 @@ SOP_YAPS::initSystem(OP_Context &context)
     // Reset emitters groups
     m_emittersgrps.clear();
 
-    // Handles and groups above are bound to this detail
-    m_simgdp = gdp;
-
     //
     // Init outliner
     //
@@ -2281,11 +2277,6 @@ SOP_YAPS::cookMySop(OP_Context &context)
     // Update parameters:
     m_parmsdirty = updateParametersValues( m_now );
     m_guideparmsready = true;
-    // New output detail since the last cook: the handles, groups and emitter
-    // attribute maps still point into the old one (a crash in birthParticle()
-    // when a node downstream held on to our geometry).
-    if( m_simgdp && gdp != m_simgdp && !rebindDetail() )
-        m_parmsdirty.system = true;
     // Test parms dirtiness
     cacheParmValues( context );
     m_tinc       = (chman->getSecsPerSample() * chman->getSampleStep()) / m_substeps_prm;
@@ -2709,96 +2700,6 @@ SOP_YAPS::initTimeStep()
     }
 }
 
-
-bool
-SOP_YAPS::rebindDetail ()
-{
-    if( m_debug_prm > 1 )
-        std::cout << "\t- Output detail changed, rebinding particle attributes" << std::endl;
-
-    // Rebind a handle to the attribute of the same name in the new detail.
-    // Required attributes must exist; optional ones are rebound only if they
-    // were in use, and cleared if missing.
-    bool ok = true;
-    auto rebind = [&]( auto &h, GA_AttributeScope scope, const char *name, bool required )
-    {
-        if( !required && !h.isValid() )
-            return;
-        h.bind( gdp->findAttribute( GA_ATTRIB_POINT, scope, UT_StringRef( name ) ) );
-        if( required && !h.isValid() )
-            ok = false;
-    };
-    rebind( m_emitterindex_h, GA_SCOPE_PRIVATE, "emitterindex", true );
-    rebind( m_id_h,           GA_SCOPE_PUBLIC,  "id",           true );
-    rebind( m_v_h,            GA_SCOPE_PUBLIC,  "v",            true );
-    rebind( m_life_h,         GA_SCOPE_PUBLIC,  "life",         true );
-    rebind( m_age_h,          GA_SCOPE_PUBLIC,  "age",          true );
-    rebind( m_state_h,        GA_SCOPE_PUBLIC,  "pstate",       true );
-    if( !ok )
-        return false;
-    rebind( m_born_h,         GA_SCOPE_PUBLIC, "born",        false );
-    rebind( m_dead_h,         GA_SCOPE_PUBLIC, "dead",        false );
-    rebind( m_stuck_h,        GA_SCOPE_PUBLIC, "stuck",       false );
-    rebind( m_collided_h,     GA_SCOPE_PUBLIC, "collided",    false );
-    rebind( m_split_h,        GA_SCOPE_PUBLIC, "split",       false );
-    rebind( m_hascollided_h,  GA_SCOPE_PUBLIC, "hascollided", false );
-    rebind( m_colN_h,         GA_SCOPE_PUBLIC, "colN",        false );
-    rebind( m_colP_h,         GA_SCOPE_PUBLIC, "colP",        false );
-    rebind( m_colUVW_h,       GA_SCOPE_PUBLIC, "colUVW",      false );
-    rebind( m_speed_h,        GA_SCOPE_PUBLIC, "speed",       false );
-    rebind( m_N_h,            GA_SCOPE_PUBLIC, "N",           false );
-    rebind( m_mass_h,         GA_SCOPE_PUBLIC, "mass",        false );
-    rebind( m_drag_h,         GA_SCOPE_PUBLIC, "drag",        false );
-    rebind( m_bounciness_h,   GA_SCOPE_PUBLIC, "bounciness",  false );
-    rebind( m_friction_h,     GA_SCOPE_PUBLIC, "friction",    false );
-    rebind( m_prevclr_h,      GA_SCOPE_PUBLIC, "Cd",          false );
-    rebind( m_srcclr_h,       GA_SCOPE_PUBLIC, "srcCd",       false );
-    rebind( m_prevattrf_h,    GA_SCOPE_PUBLIC, m_prevclrcustomattr_prm.buffer(), false );
-    rebind( m_prevattrv_h,    GA_SCOPE_PUBLIC, m_prevclrcustomattr_prm.buffer(), false );
-
-    // Legacy particle primitive
-    if( m_pParticleSystem )
-    {
-        m_pParticleSystem = 0;
-        for( GA_Iterator it( gdp->getPrimitiveRange() ); !it.atEnd(); ++it )
-        {
-            GA_Primitive *prim = gdp->getPrimitive( *it );
-            if( prim->getTypeId() == GA_PRIMPART )
-            {
-                m_pParticleSystem = (GEO_PrimParticle *)prim;
-                break;
-            }
-        }
-        if( !m_pParticleSystem )
-            return false;
-    }
-
-    // Groups
-    m_pDeadParticles_grp = gdp->createInternalElementGroup( GA_ATTRIB_POINT );
-    if( m_pjustborngrp )
-        m_pjustborngrp = gdp->findPointGroup( m_justborngrp_name );
-    for( int i = 0; i < m_emittersgrps.entries(); i++ )
-    {
-        if( !m_emittersgrps( i ) )
-            continue;
-        UT_String name;
-        name.sprintf( "%s%d", m_emittersgrpprefix_prm.buffer(), i );
-        m_emittersgrps( i ) = gdp->findPointGroup( name.buffer() );
-    }
-
-    // Emitter attribute maps: their destination is the output detail
-    for( int i = 0; i < m_emitters.entries(); i++ )
-    {
-        if( !m_emitters( i ) || !m_emitters( i )->gdp )
-            continue;
-        m_emitters( i )->refmap.clear();
-        if( !updateEmitter( i ) )
-            return false;
-    }
-
-    m_simgdp = gdp;
-    return true;
-}
 
 bool
 SOP_YAPS::isResetParmDirty (const char *name, int inst, double now)
