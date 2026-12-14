@@ -667,6 +667,10 @@ class SOP_YAPS : public SOP_Node
             * operator need to be reset
          */
         ResetFlags updateParametersValues (double now);
+        /// True if a parameter that forces a reset was edited. Animated
+        /// (time-dependent) parameters are expected to change and don't count.
+        /// \p inst replaces '#' in multiparm names (1-based).
+        bool isResetParmDirty (const char *name, int inst, double now);
 
         /**
             * @brief Whether the GDP is correctly initialised 

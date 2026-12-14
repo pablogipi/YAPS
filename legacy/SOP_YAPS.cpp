@@ -22,6 +22,7 @@
 
 // HDK
 #include <UT/UT_DSOVersion.h>
+#include <string>
 
 #include <UT/UT_BoundingBox.h>
 #include <UT/UT_Interrupt.h>
@@ -2700,6 +2701,22 @@ SOP_YAPS::initTimeStep()
 }
 
 
+bool
+SOP_YAPS::isResetParmDirty (const char *name, int inst, double now)
+{
+    std::string parmname(name);
+    const size_t hash = parmname.find('#');
+    if( hash != std::string::npos )
+        parmname.replace(hash, 1, std::to_string(inst));
+    if( !hasParm(parmname.c_str()) )
+        return false;
+    // An animated parameter (e.g. birth rate "$FF == 1") changes every frame
+    // by design; treating that as an edit reset the simulation on every frame.
+    if( isParmTimeDependent(parmname.c_str()) )
+        return false;
+    return isParmDirty(parmname.c_str(), now);
+}
+
 ResetFlags
 SOP_YAPS::updateParametersValues (double now)
 {
@@ -2708,7 +2725,7 @@ SOP_YAPS::updateParametersValues (double now)
     //std::cout << "Entries in reset parms: " <<  resetSystemParms.entries()<< std::endl;
     for (int i = 0; i < resetSystemParmsNames.entries(); i++) {
         //std::cout << "Check reset param: " <<  resetSystemParmsNames(i).buffer() << std::endl;
-        if(isParmDirty(resetSystemParmsNames(i).buffer(), now)) {
+        if(isResetParmDirty(resetSystemParmsNames(i).buffer(), 0, now)) {
             flags.system = true;
             //std::cout << "Parameter " << resetSystemParmsNames(i).buffer() << " forces reset" << std::endl;
             //break;
@@ -2719,7 +2736,7 @@ SOP_YAPS::updateParametersValues (double now)
         for (int i = 0; i < resetSystemEmittersParmsNames.entries(); i++) {
             int ninst = nemitter + 1;
             //std::cout << "Check reset param: " <<  resetSystemEmittersParmsNames(i).buffer() << ", Instance: " << ninst << std::endl;
-            if(isParmDirtyInst(resetSystemEmittersParmsNames(i).buffer(), &ninst, now)) {
+            if(isResetParmDirty(resetSystemEmittersParmsNames(i).buffer(), ninst, now)) {
                 flags.system = true;
                 //std::cout << "Parameter " << resetSystemEmittersParmsNames(i).buffer() << " forces reset" << std::endl;
                 //break;
@@ -2732,7 +2749,7 @@ SOP_YAPS::updateParametersValues (double now)
         for (int i = 0; i < resetSystemCollidersParmsNames.entries(); i++) {
             int ninst = ncollider + 1;
             //std::cout << "Check reset param: " << resetSystemCollidersParmsNames(i).buffer() << ", Instance: " << ninst << std::endl;
-            if(isParmDirtyInst(resetSystemCollidersParmsNames(i).buffer(), &ninst, now)) {
+            if(isResetParmDirty(resetSystemCollidersParmsNames(i).buffer(), ninst, now)) {
                 flags.system = true;
                 //std::cout << "Parameter " << resetSystemCollidersParmsNames(i).buffer() << " forces reset" << std::endl;
                 //break;
@@ -2745,7 +2762,7 @@ SOP_YAPS::updateParametersValues (double now)
             int ninst = nfield + 1;
             //std::cout << "Check reset param: " <<
             //resetSystemFieldsParmsNames(i).buffer() << ", Instance: " << ninst << std::endl;
-            if(isParmDirtyInst(resetSystemFieldsParmsNames(i).buffer(), &ninst, now)) {
+            if(isResetParmDirty(resetSystemFieldsParmsNames(i).buffer(), ninst, now)) {
                 flags.system = true;
                 //std::cout << "Parameter " << resetSystemFieldsParmsNames(i).buffer() << " forces reset" << std::endl;
                 //break;
