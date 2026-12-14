@@ -2401,7 +2401,7 @@ SOP_YAPS::cookMySop(OP_Context &context)
     if( m_nowframe > m_start_prm && !m_parmsdirty.system )
     {
         const int target  = int( SYSrint( m_nowframe ) );
-        const int current = int( SYSrint( chman->getFrame( m_lastCookTime ) ) );
+        const int current = int( chman->getFrame( m_lastCookTime ) );
         int cached;
         if( target != current )
         {
@@ -2590,7 +2590,7 @@ SOP_YAPS::cookMySop(OP_Context &context)
             {
                 SimState state;
                 saveSimState( state );
-                m_cache.store( int( SYSrint( chman->getFrame( m_lastCookTime ) ) ), *gdp, state );
+                m_cache.store( int( chman->getFrame( m_lastCookTime ) ), *gdp, state );
             }
 
             // Output profile
