@@ -32,7 +32,10 @@ else()
     set(YAPS_VERSION "dev")
 endif()
 
-option(YAPS_NO_UNDEFINED "Linux: refuse to link plug-ins with undefined symbols" ON)
+# Off by default: the Houdini target doesn't link TBB or openvdb_sesi (Houdini
+# loads them itself), so --no-undefined fails on their symbols. Turn it on to
+# hunt for symbols that are really missing, and ignore the tbb/openvdb ones.
+option(YAPS_NO_UNDEFINED "Linux: refuse to link plug-ins with undefined symbols" OFF)
 
 # yaps_add_plugin(<target> SOURCES <files...> [PROTO <files with DS strings...>])
 function(yaps_add_plugin target)
