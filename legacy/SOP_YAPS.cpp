@@ -3073,7 +3073,9 @@ SOP_YAPS::updateParticleAttributes (ParticleProperties &properties,
     // FIXME: finish persistent collider state. 
     // Correct collision state to make it persistent between subframes for the
     // rest of the simulation step
-    if( m_collisionattrspersist_prm && m_sample > 0 && m_collided_h.get(ptOffset) )
+    // m_collided_h only exists when State or Collision attributes are on;
+    // without this check substeps > 1 dereferenced an unbound handle (crash).
+    if( m_collisionattrspersist_prm && m_sample > 0 && m_collided_h.isValid() && m_collided_h.get(ptOffset) )
         properties.state |= COLLIDED; // Set
 
     // Misc
