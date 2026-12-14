@@ -49,6 +49,9 @@
 #include <GU/GU_PrimVolume.h>
 
 #include <GEO/GEO_PrimPart.h>
+#include <GA/GA_Iterator.h>
+#include <UT/UT_WorkBuffer.h>
+#include <OP/OP_NodeInfoParms.h>
 //#include <GEO/GEO_AttributeOwner.h>
 
 #include <GOP/GOP_Manager.h>
@@ -243,6 +246,10 @@ SOP_YAPS::m_solver_names[] = {
     PRM_Name("outputoutliner",          "Output Simulation Outliner"),
     PRM_Name("showoutliner",          "Show Simulation Outliner"),
     PRM_Name("outputprofile",          "Output Simulation Profile"),
+    PRM_Name("cachesim",               "Cache Simulation"),
+    PRM_Name("cachemaxframes",         "Max Cached Frames"),
+    PRM_Name("cachemaxmem",            "Max Cache Memory (MB)"),
+    PRM_Name("clearcache",             "Clear Cache"),
 };
 
 // Attributes tab
@@ -329,7 +336,7 @@ SOP_YAPS::m_simSwitcherDefaults[] = {
     PRM_Default(1, "FIELDS"), 
     PRM_Default(5, "SIMULATION"), 
     PRM_Default(1, "ATTRIBUTES"), 
-    PRM_Default(14, "SOLVER"), 
+    PRM_Default(19, "SOLVER"), 
     PRM_Default(10, "VISUALIZATION"), 
 };
 
@@ -1221,6 +1228,10 @@ SOP_YAPS::m_field_parms[] =
 //
 // Main UI
 //
+static PRM_Default m_cachemaxmem_default( 4096 );
+static PRM_Range   m_cachemaxmem_range( PRM_RANGE_RESTRICTED, 0, PRM_RANGE_UI, 16384 );
+static PRM_Range   m_cachemaxframes_range( PRM_RANGE_RESTRICTED, 0, PRM_RANGE_UI, 1000 );
+
 PRM_Template
 SOP_YAPS::myTemplateList[] = {
     // Top layer
@@ -1299,6 +1310,15 @@ SOP_YAPS::myTemplateList[] = {
         PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[11], PRMzeroDefaults, 0, 0, 0, 0, 1, m_outputoutliner_help, 0), // Output outliner
         PRM_Template(PRM_CALLBACK,      1, &m_solver_names[12], PRMzeroDefaults, 0, 0, showOutlinerCallback, 0, 1, m_showoutliner_help, 0), // Show outliner
         PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[13], PRMzeroDefaults, 0, 0, 0, 0, 1, m_outputprofile_help, 0), // Output profile
+        PRM_Template(PRM_SEPARATOR),
+        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[14], PRMoneDefaults, 0, 0, 0, 0, 1,
+                "Keep simulated frames in memory, so going back shows them and the simulation resumes from them", 0), // Cache
+        PRM_Template(PRM_INT_E,         1, &m_solver_names[15], PRMzeroDefaults, 0, &m_cachemaxframes_range, 0, 0, 1,
+                "Maximum number of frames in the cache, oldest are dropped first. 0: no limit", 0), // Max frames
+        PRM_Template(PRM_INT_E,         1, &m_solver_names[16], &m_cachemaxmem_default, 0, &m_cachemaxmem_range, 0, 0, 1,
+                "Maximum memory for cached frames in MB, oldest are dropped first. 0: no limit", 0), // Max memory
+        PRM_Template(PRM_CALLBACK,      1, &m_solver_names[17], PRMzeroDefaults, 0, 0, clearCacheCallback, 0, 1,
+                "Drop every cached frame", 0), // Clear cache
     // Visualization parameters
         PRM_Template(PRM_TOGGLE_E, 1, &m_visualization_names[0],  PRMoneDefaults,  NULL,
                 0, 0, 0, 1, m_enableguides_help, 0), // Enable guides
@@ -2069,6 +2089,7 @@ SOP_YAPS::initSystem(OP_Context &context)
     // Internal data
     //
     m_particleIndexIt = 0;
+    m_seed = m_seed_prm;   // was never initialised: the Seed parameter had no effect
 
     //
     // Particles attributes
@@ -2373,9 +2394,38 @@ SOP_YAPS::cookMySop(OP_Context &context)
     //
     
     //
+    // Moving to another frame than the simulated one: use the cache, or start
+    // again if going back to a frame that isn't cached.
+    //
+    bool simulateFromStart = false;
+    if( m_nowframe > m_start_prm && !m_parmsdirty.system )
+    {
+        const int target  = int( SYSrint( m_nowframe ) );
+        const int current = int( SYSrint( chman->getFrame( m_lastCookTime ) ) );
+        int cached;
+        if( target != current )
+        {
+            if( m_cachesim_prm && m_cache.latestAtOrBefore( target, cached ) &&
+                    ( cached > current || target < current ) )
+            {
+                if( m_debug_prm > 0 )
+                    std::cout << "Restore cached frame " << cached << std::endl;
+                if( !restoreFromCache( cached ) )
+                {
+                    addError( SOP_MESSAGE, "Can't restore the simulation from the cache" );
+                    unlockInputs();
+                    return error();
+                }
+            }
+            else if( target < current )
+                simulateFromStart = true; // the old SOP showed the last frame instead
+        }
+    }
+
+    //
     // Reset particle system
     //
-    if (m_nowframe <= m_start_prm || !isGdpCorrectlyInitialised() || m_parmsdirty.system )
+    if (m_nowframe <= m_start_prm || !isGdpCorrectlyInitialised() || m_parmsdirty.system || simulateFromStart )
     {
         // Output simulation main settings
         if (m_debug_prm > 0)
@@ -2536,7 +2586,12 @@ SOP_YAPS::cookMySop(OP_Context &context)
             //
             //m_cache[latest_cache_idx].gdpNC()->mergePoints( *gdp );
             //m_cache[latest_cache_idx].gdp()->info( std::cout, 15, true );
-            m_cache.appendFrame( gdp );
+            if( m_cachesim_prm )
+            {
+                SimState state;
+                saveSimState( state );
+                m_cache.store( int( SYSrint( chman->getFrame( m_lastCookTime ) ) ), *gdp, state );
+            }
 
             // Output profile
             if(m_outputprofile_prm)
@@ -2725,6 +2780,170 @@ SOP_YAPS::initTimeStep()
     }
 }
 
+
+bool
+SOP_YAPS::rebindSimDetail ()
+{
+    if( m_debug_prm > 1 )
+        std::cout << "\t- Rebinding particle attributes" << std::endl;
+
+    // Rebind a handle to the attribute of the same name in the new detail.
+    // Required attributes must exist; optional ones are rebound only if they
+    // were in use, and cleared if missing.
+    bool ok = true;
+    auto rebind = [&]( auto &h, GA_AttributeScope scope, const char *name, bool required )
+    {
+        if( !required && !h.isValid() )
+            return;
+        h.bind( gdp->findAttribute( GA_ATTRIB_POINT, scope, UT_StringRef( name ) ) );
+        if( required && !h.isValid() )
+            ok = false;
+    };
+    rebind( m_emitterindex_h, GA_SCOPE_PRIVATE, "emitterindex", true );
+    rebind( m_id_h,           GA_SCOPE_PUBLIC,  "id",           true );
+    rebind( m_v_h,            GA_SCOPE_PUBLIC,  "v",            true );
+    rebind( m_life_h,         GA_SCOPE_PUBLIC,  "life",         true );
+    rebind( m_age_h,          GA_SCOPE_PUBLIC,  "age",          true );
+    rebind( m_state_h,        GA_SCOPE_PUBLIC,  "pstate",       true );
+    if( !ok )
+        return false;
+    rebind( m_born_h,         GA_SCOPE_PUBLIC, "born",        false );
+    rebind( m_dead_h,         GA_SCOPE_PUBLIC, "dead",        false );
+    rebind( m_stuck_h,        GA_SCOPE_PUBLIC, "stuck",       false );
+    rebind( m_collided_h,     GA_SCOPE_PUBLIC, "collided",    false );
+    rebind( m_split_h,        GA_SCOPE_PUBLIC, "split",       false );
+    rebind( m_hascollided_h,  GA_SCOPE_PUBLIC, "hascollided", false );
+    rebind( m_colN_h,         GA_SCOPE_PUBLIC, "colN",        false );
+    rebind( m_colP_h,         GA_SCOPE_PUBLIC, "colP",        false );
+    rebind( m_colUVW_h,       GA_SCOPE_PUBLIC, "colUVW",      false );
+    rebind( m_speed_h,        GA_SCOPE_PUBLIC, "speed",       false );
+    rebind( m_N_h,            GA_SCOPE_PUBLIC, "N",           false );
+    rebind( m_mass_h,         GA_SCOPE_PUBLIC, "mass",        false );
+    rebind( m_drag_h,         GA_SCOPE_PUBLIC, "drag",        false );
+    rebind( m_bounciness_h,   GA_SCOPE_PUBLIC, "bounciness",  false );
+    rebind( m_friction_h,     GA_SCOPE_PUBLIC, "friction",    false );
+    rebind( m_prevclr_h,      GA_SCOPE_PUBLIC, "Cd",          false );
+    rebind( m_srcclr_h,       GA_SCOPE_PUBLIC, "srcCd",       false );
+    rebind( m_prevattrf_h,    GA_SCOPE_PUBLIC, m_prevclrcustomattr_prm.buffer(), false );
+    rebind( m_prevattrv_h,    GA_SCOPE_PUBLIC, m_prevclrcustomattr_prm.buffer(), false );
+
+    // Legacy particle primitive
+    if( m_pParticleSystem )
+    {
+        m_pParticleSystem = 0;
+        for( GA_Iterator it( gdp->getPrimitiveRange() ); !it.atEnd(); ++it )
+        {
+            GA_Primitive *prim = gdp->getPrimitive( *it );
+            if( prim->getTypeId() == GA_PRIMPART )
+            {
+                m_pParticleSystem = (GEO_PrimParticle *)prim;
+                break;
+            }
+        }
+        if( !m_pParticleSystem )
+            return false;
+    }
+
+    // Groups
+    m_pDeadParticles_grp = gdp->createInternalElementGroup( GA_ATTRIB_POINT );
+    if( m_pjustborngrp )
+        m_pjustborngrp = gdp->findPointGroup( m_justborngrp_name );
+    for( int i = 0; i < m_emittersgrps.entries(); i++ )
+    {
+        if( !m_emittersgrps( i ) )
+            continue;
+        UT_String name;
+        name.sprintf( "%s%d", m_emittersgrpprefix_prm.buffer(), i );
+        m_emittersgrps( i ) = gdp->findPointGroup( name.buffer() );
+    }
+
+    // Emitter attribute maps: their destination is the output detail
+    for( int i = 0; i < m_emitters.entries(); i++ )
+    {
+        if( !m_emitters( i ) || !m_emitters( i )->gdp )
+            continue;
+        m_emitters( i )->refmap.clear();
+        if( !updateEmitter( i ) )
+            return false;
+    }
+
+    return true;
+}
+
+void
+SOP_YAPS::saveSimState (SimState &state) const
+{
+    state.nextId = m_particleIndexIt;
+    state.seed = m_seed;
+    state.emitterSrcPt.clear();
+    for( int i = 0; i < m_emitters.entries(); i++ )
+        state.emitterSrcPt.append( m_emitters( i ) ? m_emitters( i )->sourceptnum : 0 );
+    state.colliderSeeds.clear();
+    for( int i = 0; i < m_colliders.entries(); i++ )
+        state.colliderSeeds.append( m_colliders( i ) ? m_colliders( i )->getSeed() : 0 );
+    state.fieldSeeds.clear();
+    for( int i = 0; i < m_fields.entries(); i++ )
+        state.fieldSeeds.append( m_fields( i ) ? m_fields( i )->getSeed() : 0 );
+}
+
+void
+SOP_YAPS::restoreSimState (const SimState &state)
+{
+    m_particleIndexIt = state.nextId;
+    m_seed = state.seed;
+    for( int i = 0; i < m_emitters.entries() && i < state.emitterSrcPt.entries(); i++ )
+        if( m_emitters( i ) )
+            m_emitters( i )->sourceptnum = state.emitterSrcPt( i );
+    for( int i = 0; i < m_colliders.entries() && i < state.colliderSeeds.entries(); i++ )
+        if( m_colliders( i ) )
+            m_colliders( i )->setSeed( state.colliderSeeds( i ) );
+    for( int i = 0; i < m_fields.entries() && i < state.fieldSeeds.entries(); i++ )
+        if( m_fields( i ) )
+            m_fields( i )->setSeed( state.fieldSeeds( i ) );
+}
+
+bool
+SOP_YAPS::restoreFromCache (int frame)
+{
+    const GU_Detail *cached = m_cache.detail( frame );
+    const SimState  *state = m_cache.state( frame );
+    if( !cached || !state )
+        return false;
+    // gdp is the simulation detail during the cook
+    gdp->duplicate( *cached );
+    if( !rebindSimDetail() )
+        return false;
+    restoreSimState( *state );
+    m_lastCookTime = chman->getTime( frame );
+    return true;
+}
+
+int
+SOP_YAPS::clearCacheCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate)
+{
+    SOP_YAPS *sop = (SOP_YAPS *)data;
+    if( !sop )
+        return 0;
+    sop->m_cache.reset();
+    sop->forceRecook();
+    return 1;
+}
+
+void
+SOP_YAPS::getNodeSpecificInfoText (OP_Context &context, OP_NodeInfoParms &iparms)
+{
+    SOP_Node::getNodeSpecificInfoText( context, iparms );
+    UT_WorkBuffer buf;
+    if( !m_cachesim_prm )
+        buf.sprintf( "YAPS cache: off\n" );
+    else if( m_cache.isEmpty() )
+        buf.sprintf( "YAPS cache: empty\n" );
+    else
+        buf.sprintf( "YAPS cache: frames %d-%d (%d frames, %.1f MB)\n",
+                m_cache.firstFrame(), m_cache.lastFrame(), m_cache.numFrames(),
+                double( m_cache.memoryUsage() ) / ( 1024.0 * 1024.0 ) );
+    iparms.append( buf.buffer() );
+}
 
 bool
 SOP_YAPS::isResetParmDirty (const char *name, int inst, double now)
@@ -2984,6 +3203,13 @@ SOP_YAPS::updateParametersValues (double now)
         m_outputoutliner_prm = evalInt("outputoutliner", 0, 0);
         m_showoutliner_prm   = evalInt("showoutliner", 0, 0);
         m_outputprofile_prm  = evalInt("outputprofile", 0, 0);
+        m_cachesim_prm       = evalInt("cachesim", 0, 0);
+        m_cachemaxframes_prm = evalInt("cachemaxframes", 0, 0);
+        m_cachemaxmem_prm    = evalInt("cachemaxmem", 0, 0);
+        if( m_cachesim_prm )
+            m_cache.setLimits( m_cachemaxframes_prm, exint( m_cachemaxmem_prm ) * 1024 * 1024 );
+        else
+            m_cache.reset();
     // Attributes
         m_stateattrs_prm            = evalInt("stateattrs", 0, 0);
         m_collisionattrs_prm        = evalInt("collisionattrs", 0, 0);

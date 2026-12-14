@@ -6,6 +6,7 @@
 
 #include "YAPS_Types.h"
 #include <memory>
+#include <deque>
 #include "profile.h"
 
 
@@ -41,70 +42,107 @@ struct ResetFlags
         visualization(false){}
 };
 
+/// Simulation state that lives outside the geometry. Stored with each cached
+/// frame so a simulation resumed from that frame continues exactly as before.
+struct SimState
+{
+    uint                nextId = 0;     // m_particleIndexIt
+    uint                seed = 0;       // m_seed
+    UT_Array<GA_Index>  emitterSrcPt;   // Emitter::sourceptnum
+    UT_Array<unsigned>  colliderSeeds;  // Field seeds
+    UT_Array<unsigned>  fieldSeeds;
+};
+
 /*! \class Cache
- *  \brief Class for particle system cache
+ *  \brief In-memory cache of simulated frames.
  *
- *  Implements cache for simulation, similar to what we have in the DOP_Network
- *  node .
- *  The cache is supposed to be sequential always.
- *  A maximum size in frames or memory can be provided when created.
+ *  Frames are contiguous, from firstFrame() to lastFrame(). Storing frame F
+ *  drops any cached frames from F on (they belong to an older run of the
+ *  simulation). Limits drop the oldest frames first.
  */
 class Cache
 {
     public:
-        // The default constructor was declared but never defined: on Linux the
-        // DSO still loaded (lazy binding) and Houdini died with "undefined
-        // symbol: _ZN5CacheC1Ev" when the node was created.
-        Cache() : m_first_frame(0), m_max_size(0), m_max_mem(0) {}
-        Cache( uint max_frames, uint max_mem=0 )
-            : m_first_frame(0), m_max_size(max_frames), m_max_mem(max_mem) {}
-        virtual ~Cache() {
-            m_cache.clear();
+        void setLimits( int max_frames, exint max_mem_bytes ) {
+            m_max_frames = max_frames;
+            m_max_mem = max_mem_bytes;
+            enforceLimits();
         }
-
-        exint getCacheFirstFrame()  const {
-            return m_first_frame;
-        }
-
-        //exint getCacheLastFrame()  const {
-            //return m_last_frame;
-        //}
-
         void reset() {
-            m_cache.clear();
+            m_frames.clear();
+            m_first_frame = 0;
+            m_mem = 0;
         }
+        bool  isEmpty() const     { return m_frames.empty(); }
+        int   firstFrame() const  { return m_first_frame; }
+        int   lastFrame() const   { return m_first_frame + int( m_frames.size() ) - 1; }
+        int   numFrames() const   { return int( m_frames.size() ); }
+        exint memoryUsage() const { return m_mem; }
 
-        const GU_DetailHandle getCurFrame( uint frame ) const {
-            const GU_DetailHandle hndl;
-            uint offset = frame = m_first_frame;
-
-            if ( frame < m_first_frame )
-                return hndl;
-            if( offset > m_cache.size() )
-                return hndl;
-
-            return m_cache[offset];
+        bool has( int frame ) const {
+            return !isEmpty() && frame >= firstFrame() && frame <= lastFrame();
         }
-
-        bool appendFrame ( const GU_Detail *cachegdp ) {
-            exint latest_cache_idx;
-            GU_Detail *cache_elm = new GU_Detail;
-            // TODO: todo create particle system prim if neded
-            latest_cache_idx = m_cache.append();
-            m_cache[latest_cache_idx].allocateAndSet( cache_elm, true );
-            m_cache[latest_cache_idx].gdpNC()->mergePoints( *cachegdp );
-
+        /// Latest cached frame at or before \p frame.
+        bool latestAtOrBefore( int frame, int &cached ) const {
+            if( isEmpty() || frame < firstFrame() )
+                return false;
+            cached = SYSmin( frame, lastFrame() );
             return true;
-
+        }
+        const GU_Detail *detail( int frame ) const {
+            return has( frame ) ? m_frames[ frame - m_first_frame ].gdh.gdp() : 0;
+        }
+        const SimState *state( int frame ) const {
+            return has( frame ) ? &m_frames[ frame - m_first_frame ].state : 0;
         }
 
+        /// Store a copy of \p src as \p frame.
+        void store( int frame, const GU_Detail &src, const SimState &state ) {
+            dropFrom( frame );
+            if( !isEmpty() && frame != lastFrame() + 1 )
+                reset();               // not contiguous: start again
+            if( isEmpty() )
+                m_first_frame = frame;
+            Entry e;
+            GU_Detail *copy = new GU_Detail;
+            copy->duplicate( src );
+            e.gdh.allocateAndSet( copy, true );
+            e.state = state;
+            e.mem = copy->getMemoryUsage( true );
+            m_mem += e.mem;
+            m_frames.push_back( e );
+            enforceLimits();
+        }
+        /// Drop cached frames from \p frame on.
+        void dropFrom( int frame ) {
+            while( !isEmpty() && lastFrame() >= frame ) {
+                m_mem -= m_frames.back().mem;
+                m_frames.pop_back();
+            }
+        }
 
     private:
-        exint m_first_frame; /*!< first frame in the cache */
-        //exint m_last_frame;  [>!< last frame in the cache <]
-        uint m_max_size; /*!< Maximum allowed size */
-        uint m_max_mem; /*!< Maximum allowed mem */
-        UT_Array<GU_DetailHandle> m_cache; /*!< cache storage */
+        struct Entry {
+            GU_DetailHandle gdh;
+            SimState        state;
+            exint           mem = 0;
+        };
+        void enforceLimits() {
+            // Keep at least the newest frame
+            while( m_frames.size() > 1 &&
+                    ( ( m_max_frames > 0 && int( m_frames.size() ) > m_max_frames ) ||
+                      ( m_max_mem > 0 && m_mem > m_max_mem ) ) ) {
+                m_mem -= m_frames.front().mem;
+                m_frames.pop_front();
+                m_first_frame++;
+            }
+        }
+
+        std::deque<Entry> m_frames;
+        int               m_first_frame = 0;
+        exint             m_mem = 0;
+        int               m_max_frames = 0;   // 0: no limit
+        exint             m_max_mem = 0;      // bytes, 0: no limit
 };
 
 
@@ -141,7 +179,10 @@ class SOP_YAPS : public SOP_Node
             *
             * @return 1 if UI needs to be updated
          */
-        static int showOutlinerCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate);	 
+        static int showOutlinerCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate);
+        static int clearCacheCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate);
+        /// Middle-mouse node info: cached frame range and memory
+        void getNodeSpecificInfoText (OP_Context &context, OP_NodeInfoParms &iparms) override;	 
 
         /**
             * @brief Get emitter internal data
@@ -640,6 +681,7 @@ class SOP_YAPS : public SOP_Node
         int                     m_ignoremass_prm, m_ignoredrag_prm, m_nomulti_prm;
         bool                    m_stateattrs_prm, m_collisionattrs_prm, m_collisionattrspersist_prm, m_speed_prm, m_createpartprim_prm;
         int                     m_outputoutliner_prm, m_showoutliner_prm, m_outputprofile_prm;
+        int                     m_cachesim_prm, m_cachemaxframes_prm, m_cachemaxmem_prm;
         int                     m_enableprevclr_prm, m_prevclrattr_prm, m_prevclrattrremapmin_prm, m_prevclrattrremapmax_prm;
         int                     m_prevclrramppresets_prm; 
         UT_String               m_prevclrcustomattr_prm;
@@ -676,6 +718,14 @@ class SOP_YAPS : public SOP_Node
         /// (time-dependent) parameters are expected to change and don't count.
         /// \p inst replaces '#' in multiparm names (1-based).
         bool isResetParmDirty (const char *name, int inst, double now);
+        /// Simulation state kept outside the geometry, for the cache
+        void saveSimState (SimState &state) const;
+        void restoreSimState (const SimState &state);
+        /// Replace the simulation with cached \p frame and resume from there
+        bool restoreFromCache (int frame);
+        /// After the simulation detail's contents were replaced: rebind every
+        /// attribute handle, group and emitter attribute map to it by name.
+        bool rebindSimDetail ();
 
         /**
             * @brief Whether the GDP is correctly initialised 
