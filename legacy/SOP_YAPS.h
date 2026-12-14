@@ -324,6 +324,7 @@ class SOP_YAPS : public SOP_Node
         double            m_now;             // Current cook time
         double            m_nowframe;             // Current cook frame
         int               m_sample; // Current subsample in simulation step. 0 first sample, greater for subsampling
+        bool              m_guideparmsready;  // Parameters cached by a cook; guides use them
         bool              m_reset;            // Whether or not to reset the system. Use to initialise many areas
         double            m_lastCookTime;    // Last cooked time
         uint              m_particleIndexIt;         // Index iterator to add particles id

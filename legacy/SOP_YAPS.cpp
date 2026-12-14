@@ -1463,7 +1463,7 @@ SOP_YAPS::myConstructor(OP_Network *net, const char *name, OP_Operator *op)
 SOP_YAPS::SOP_YAPS(OP_Network *net, const char *name, OP_Operator *op)
 : SOP_Node(net, name, op),
     m_xformOrder(UT_XformOrder::SRT), m_groundN(0.0, 1.0, 0.0), m_particles_splitrange(0),
-    m_reset(false)
+    m_guideparmsready(false), m_reset(false)
 {
     //UT_String nodepath;
     //net->getPathWithSubnet( nodepath );
@@ -2275,6 +2275,7 @@ SOP_YAPS::cookMySop(OP_Context &context)
     m_nowframe = context.getFrame();
     // Update parameters:
     m_parmsdirty = updateParametersValues( m_now );
+    m_guideparmsready = true;
     // Test parms dirtiness
     cacheParmValues( context );
     m_tinc       = (chman->getSecsPerSample() * chman->getSampleStep()) / m_substeps_prm;
@@ -2550,6 +2551,13 @@ SOP_YAPS::cookMyGuide1(OP_Context &context)
     if( !myGuide1 )
         return error();
     myGuide1->clearAndDestroy();
+    // Guides read parameter values cached by cookMySop(). When a scene loads,
+    // the viewport can ask for guides before the first cook, and the
+    // uninitialised values crashed meshGrid().
+    if( !m_guideparmsready ) {
+        unlockInputs();
+        return error();
+    }
 
     // Build guide geo
     if(m_enableguides_prm)
@@ -2578,6 +2586,10 @@ SOP_YAPS::cookMyGuide2(OP_Context &context)
     if( !myGuide2 )
         return error();
     myGuide2->clearAndDestroy();
+    if( !m_guideparmsready ) {
+        unlockInputs();
+        return error();
+    }
 
     if(m_enableguides_prm)
     {
@@ -2628,7 +2640,7 @@ SOP_YAPS::cookMyGuide2(OP_Context &context)
         // Add fields bboxes
         for(int i = 0; i < m_fields.entries(); i++)
         {
-            if(!(m_fields( i )->isEnable(  ) && m_enablecollider_prm(i)))
+            if(!(m_fields( i )->isEnable(  ) && m_enablefield_prm(i)))
                 continue;
             if( !m_fields( i )->isValid() )
                 continue;
