@@ -51,11 +51,12 @@ struct ResetFlags
 class Cache
 {
     public:
-        Cache();
-        Cache( uint max_frames, uint max_mem=0 ) {
-            m_max_size = max_frames;
-            m_max_mem = max_mem;
-        }
+        // The default constructor was declared but never defined: on Linux the
+        // DSO still loaded (lazy binding) and Houdini died with "undefined
+        // symbol: _ZN5CacheC1Ev" when the node was created.
+        Cache() : m_first_frame(0), m_max_size(0), m_max_mem(0) {}
+        Cache( uint max_frames, uint max_mem=0 )
+            : m_first_frame(0), m_max_size(max_frames), m_max_mem(max_mem) {}
         virtual ~Cache() {
             m_cache.clear();
         }

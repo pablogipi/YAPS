@@ -32,6 +32,8 @@ else()
     set(YAPS_VERSION "dev")
 endif()
 
+option(YAPS_NO_UNDEFINED "Linux: refuse to link plug-ins with undefined symbols" ON)
+
 # yaps_add_plugin(<target> SOURCES <files...> [PROTO <files with DS strings...>])
 function(yaps_add_plugin target)
     cmake_parse_arguments(ARG "" "" "SOURCES;PROTO" ${ARGN})
@@ -47,6 +49,12 @@ function(yaps_add_plugin target)
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(${target} PRIVATE YAPS_VERSION="${YAPS_VERSION}")
     target_link_libraries(${target} PRIVATE Houdini)
+
+    # Fail at link time on undefined symbols instead of when Houdini loads or
+    # uses the plug-in (the default for shared libraries on Linux).
+    if(YAPS_NO_UNDEFINED AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_link_options(${target} PRIVATE "LINKER:--no-undefined")
+    endif()
 
     set_target_properties(${target} PROPERTIES
         CXX_STANDARD ${YAPS_CXX_STANDARD}
