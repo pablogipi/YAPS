@@ -23,6 +23,7 @@
 // HDK
 #include <UT/UT_DSOVersion.h>
 #include <string>
+#include <cstdio>
 
 #include <UT/UT_BoundingBox.h>
 #include <UT/UT_Interrupt.h>
@@ -250,6 +251,7 @@ SOP_YAPS::m_solver_names[] = {
     PRM_Name("cachemaxframes",         "Max Cached Frames"),
     PRM_Name("cachemaxmem",            "Max Cache Memory (MB)"),
     PRM_Name("clearcache",             "Clear Cache"),
+    PRM_Name("cachecomment",           "Show Cache in Node Comment"),
 };
 
 // Attributes tab
@@ -336,7 +338,7 @@ SOP_YAPS::m_simSwitcherDefaults[] = {
     PRM_Default(1, "FIELDS"), 
     PRM_Default(5, "SIMULATION"), 
     PRM_Default(1, "ATTRIBUTES"), 
-    PRM_Default(19, "SOLVER"), 
+    PRM_Default(20, "SOLVER"), 
     PRM_Default(10, "VISUALIZATION"), 
 };
 
@@ -1319,6 +1321,8 @@ SOP_YAPS::myTemplateList[] = {
                 "Maximum memory for cached frames in MB, oldest are dropped first. 0: no limit", 0), // Max memory
         PRM_Template(PRM_CALLBACK,      1, &m_solver_names[17], PRMzeroDefaults, 0, 0, clearCacheCallback, 0, 1,
                 "Drop every cached frame", 0), // Clear cache
+        PRM_Template(PRM_TOGGLE_E,      1, &m_solver_names[18], PRMoneDefaults, 0, 0, 0, 0, 1,
+                "Write the cached frame range and memory in the node comment. Turn on Show comment in Network to see it under the node", 0), // Cache comment
     // Visualization parameters
         PRM_Template(PRM_TOGGLE_E, 1, &m_visualization_names[0],  PRMoneDefaults,  NULL,
                 0, 0, 0, 1, m_enableguides_help, 0), // Enable guides
@@ -2272,7 +2276,9 @@ struct SimDetailScope
     GU_Detail *&gdpRef;
     GU_Detail  *out;
     GU_Detail  *sim;
-    SimDetailScope( GU_Detail *&g, GU_Detail *s ) : gdpRef( g ), out( g ), sim( s )
+    SOP_YAPS   *sop;
+    SimDetailScope( GU_Detail *&g, GU_Detail *s, SOP_YAPS *node )
+        : gdpRef( g ), out( g ), sim( s ), sop( node )
     {
         gdpRef = sim;
     }
@@ -2281,6 +2287,7 @@ struct SimDetailScope
         gdpRef = out;
         if( out && sim )
             out->duplicate( *sim );
+        sop->updateCacheComment();
     }
 };
 }
@@ -2289,7 +2296,7 @@ OP_ERROR
 SOP_YAPS::cookMySop(OP_Context &context)
 {
     // Simulate in our own detail, not in the output one (see m_simdetail)
-    SimDetailScope simScope( gdp, m_simdetail.get() );
+    SimDetailScope simScope( gdp, m_simdetail.get(), this );
 
     /// Inputs changed flags
     ResetFlags   parmsdirty;
@@ -2410,9 +2417,12 @@ SOP_YAPS::cookMySop(OP_Context &context)
             {
                 if( m_debug_prm > 0 )
                     std::cout << "Restore cached frame " << cached << std::endl;
-                if( !restoreFromCache( cached ) )
+                UT_String why;
+                if( !restoreFromCache( cached, why ) )
                 {
-                    addError( SOP_MESSAGE, "Can't restore the simulation from the cache" );
+                    UT_String msg;
+                    msg.sprintf( "Can't restore frame %d from the cache: %s", cached, why.c_str() );
+                    addError( SOP_MESSAGE, msg.c_str() );
                     unlockInputs();
                     return error();
                 }
@@ -2782,7 +2792,7 @@ SOP_YAPS::initTimeStep()
 
 
 bool
-SOP_YAPS::rebindSimDetail ()
+SOP_YAPS::rebindSimDetail (UT_String &why)
 {
     if( m_debug_prm > 1 )
         std::cout << "\t- Rebinding particle attributes" << std::endl;
@@ -2795,9 +2805,16 @@ SOP_YAPS::rebindSimDetail ()
     {
         if( !required && !h.isValid() )
             return;
-        h.bind( gdp->findAttribute( GA_ATTRIB_POINT, scope, UT_StringRef( name ) ) );
-        if( required && !h.isValid() )
+        GA_Attribute *attr = gdp->findAttribute( GA_ATTRIB_POINT, scope, UT_StringRef( name ) );
+        if( !attr ) // a copy may not keep the scope
+            attr = gdp->findAttribute( GA_ATTRIB_POINT,
+                    scope == GA_SCOPE_PRIVATE ? GA_SCOPE_PUBLIC : GA_SCOPE_PRIVATE, UT_StringRef( name ) );
+        h.bind( attr );
+        if( required && !h.isValid() && ok )
+        {
             ok = false;
+            why.sprintf( "point attribute '%s' is missing", name );
+        }
     };
     rebind( m_emitterindex_h, GA_SCOPE_PRIVATE, "emitterindex", true );
     rebind( m_id_h,           GA_SCOPE_PUBLIC,  "id",           true );
@@ -2841,7 +2858,10 @@ SOP_YAPS::rebindSimDetail ()
             }
         }
         if( !m_pParticleSystem )
+        {
+            why = "the particle system primitive is missing";
             return false;
+        }
     }
 
     // Groups
@@ -2864,7 +2884,10 @@ SOP_YAPS::rebindSimDetail ()
             continue;
         m_emitters( i )->refmap.clear();
         if( !updateEmitter( i ) )
+        {
+            why.sprintf( "emitter %d can't map its attributes", i + 1 );
             return false;
+        }
     }
 
     return true;
@@ -2903,15 +2926,18 @@ SOP_YAPS::restoreSimState (const SimState &state)
 }
 
 bool
-SOP_YAPS::restoreFromCache (int frame)
+SOP_YAPS::restoreFromCache (int frame, UT_String &why)
 {
     const GU_Detail *cached = m_cache.detail( frame );
     const SimState  *state = m_cache.state( frame );
     if( !cached || !state )
+    {
+        why.sprintf( "frame %d is not in the cache", frame );
         return false;
+    }
     // gdp is the simulation detail during the cook
     gdp->duplicate( *cached );
-    if( !rebindSimDetail() )
+    if( !rebindSimDetail( why ) )
         return false;
     restoreSimState( *state );
     m_lastCookTime = chman->getTime( frame );
@@ -2925,8 +2951,63 @@ SOP_YAPS::clearCacheCallback (void *data, int index, fpreal32 time, const PRM_Te
     if( !sop )
         return 0;
     sop->m_cache.reset();
+    sop->updateCacheComment();
     sop->forceRecook();
     return 1;
+}
+
+void
+SOP_YAPS::updateCacheComment ()
+{
+    static const std::string prefix( "YAPS cache: " );
+
+    // Our line, if any
+    std::string line;
+    if( m_cachecomment_prm )
+    {
+        char buf[256];
+        if( !m_cachesim_prm )
+            snprintf( buf, sizeof( buf ), "%soff", prefix.c_str() );
+        else if( m_cache.isEmpty() )
+            snprintf( buf, sizeof( buf ), "%sempty", prefix.c_str() );
+        else
+            snprintf( buf, sizeof( buf ), "%sframes %d-%d (%d frames, %.1f MB)", prefix.c_str(),
+                    m_cache.firstFrame(), m_cache.lastFrame(), m_cache.numFrames(),
+                    double( m_cache.memoryUsage() ) / ( 1024.0 * 1024.0 ) );
+        line = buf;
+    }
+
+    // Keep the user's lines, replace ours
+    // auto&& keeps getComment()'s result alive whether it returns a reference or a value
+    const std::string current = [this]() {
+        auto &&comment = getComment();
+        const char *c = comment.c_str();
+        return std::string( c ? c : "" );
+    }();
+    std::string updated;
+    size_t pos = 0;
+    while( pos <= current.size() && !current.empty() )
+    {
+        size_t nl = current.find( '\n', pos );
+        std::string l = current.substr( pos, nl == std::string::npos ? std::string::npos : nl - pos );
+        if( l.compare( 0, prefix.size(), prefix ) != 0 && !l.empty() )
+        {
+            if( !updated.empty() )
+                updated += '\n';
+            updated += l;
+        }
+        if( nl == std::string::npos )
+            break;
+        pos = nl + 1;
+    }
+    if( !line.empty() )
+    {
+        if( !updated.empty() )
+            updated += '\n';
+        updated += line;
+    }
+    if( updated != current )
+        setComment( updated.c_str() );
 }
 
 void
@@ -3206,6 +3287,7 @@ SOP_YAPS::updateParametersValues (double now)
         m_cachesim_prm       = evalInt("cachesim", 0, 0);
         m_cachemaxframes_prm = evalInt("cachemaxframes", 0, 0);
         m_cachemaxmem_prm    = evalInt("cachemaxmem", 0, 0);
+        m_cachecomment_prm   = evalInt("cachecomment", 0, 0);
         if( m_cachesim_prm )
             m_cache.setLimits( m_cachemaxframes_prm, exint( m_cachemaxmem_prm ) * 1024 * 1024 );
         else

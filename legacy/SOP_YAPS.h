@@ -182,7 +182,10 @@ class SOP_YAPS : public SOP_Node
         static int showOutlinerCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate);
         static int clearCacheCallback (void *data, int index, fpreal32 time, const PRM_Template *tplate);
         /// Middle-mouse node info: cached frame range and memory
-        void getNodeSpecificInfoText (OP_Context &context, OP_NodeInfoParms &iparms) override;	 
+        void getNodeSpecificInfoText (OP_Context &context, OP_NodeInfoParms &iparms) override;
+        /// Keep a "YAPS cache: ..." line in the node comment (other comment
+        /// lines are kept). Turn on "Show comment in Network" to see it.
+        void updateCacheComment ();	 
 
         /**
             * @brief Get emitter internal data
@@ -681,7 +684,7 @@ class SOP_YAPS : public SOP_Node
         int                     m_ignoremass_prm, m_ignoredrag_prm, m_nomulti_prm;
         bool                    m_stateattrs_prm, m_collisionattrs_prm, m_collisionattrspersist_prm, m_speed_prm, m_createpartprim_prm;
         int                     m_outputoutliner_prm, m_showoutliner_prm, m_outputprofile_prm;
-        int                     m_cachesim_prm, m_cachemaxframes_prm, m_cachemaxmem_prm;
+        int                     m_cachesim_prm, m_cachemaxframes_prm, m_cachemaxmem_prm, m_cachecomment_prm;
         int                     m_enableprevclr_prm, m_prevclrattr_prm, m_prevclrattrremapmin_prm, m_prevclrattrremapmax_prm;
         int                     m_prevclrramppresets_prm; 
         UT_String               m_prevclrcustomattr_prm;
@@ -722,10 +725,10 @@ class SOP_YAPS : public SOP_Node
         void saveSimState (SimState &state) const;
         void restoreSimState (const SimState &state);
         /// Replace the simulation with cached \p frame and resume from there
-        bool restoreFromCache (int frame);
+        bool restoreFromCache (int frame, UT_String &why);
         /// After the simulation detail's contents were replaced: rebind every
         /// attribute handle, group and emitter attribute map to it by name.
-        bool rebindSimDetail ();
+        bool rebindSimDetail (UT_String &why);
 
         /**
             * @brief Whether the GDP is correctly initialised 
