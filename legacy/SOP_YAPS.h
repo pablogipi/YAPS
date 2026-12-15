@@ -7,6 +7,7 @@
 #include "YAPS_Types.h"
 #include <memory>
 #include <map>
+#include <DEP/DEP_MicroNode.h>
 #include "profile.h"
 
 
@@ -184,12 +185,9 @@ class SOP_YAPS : public SOP_Node
         /// Keep a "YAPS cache: ..." line in the node comment (other comment
         /// lines are kept). Turn on "Show comment in Network" to see it.
         void updateCacheComment ();
-        /// Something upstream (an input, an emitter/collider/field SOP) was
-        /// modified: the cached frames belong to an older simulation.
-        /// Debug only (Debug >= 2): log the events this node receives
-        void opChanged (OP_EventType reason, void *data = nullptr) override;
-        int  propagateModification (OP_Node *by_whom, OP_EventType reason, int parm_index,
-                OP_PropagateData &prop_data) override;	 
+        /// Called by m_inputsmicronode when a source's data was dirtied by
+        /// an edit: the cached frames belong to an older simulation.
+        void sourcesModified (const DEP_MicroNode &src);	 
 
         /**
             * @brief Get emitter internal data
@@ -378,7 +376,11 @@ class SOP_YAPS : public SOP_Node
         /// give the SOP a different (empty) output detail on any cook, so the
         /// output is a copy of this one, made at the end of every cook.
         std::unique_ptr<GU_Detail> m_simdetail;
-        bool              m_inputsmodified;    // Set by propagateModification(), invalidates the cache
+        bool              m_inputsmodified;    // Set by sourcesModified(), invalidates the cache
+        /// Depends on the data of every source SOP (inputs, emitters,
+        /// colliders, fields, terrain), like DOPs' simulation micro-node
+        std::unique_ptr<DEP_MicroNode> m_inputsmicronode;
+        void registerSources ();
         bool              m_reset;            // Whether or not to reset the system. Use to initialise many areas
         double            m_lastCookTime;    // Last cooked time
         uint              m_particleIndexIt;         // Index iterator to add particles id

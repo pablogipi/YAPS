@@ -2411,6 +2411,10 @@ SOP_YAPS::cookMySop(OP_Context &context)
     // Init particle system or solve it
     //
     
+    // (Re)register the sources the cache depends on; init above may have
+    // changed them. Upstream edits then call sourcesModified().
+    registerSources();
+
     //
     // Moving to another frame than the simulated one: use the cache, or start
     // again if going back to a frame that isn't cached.
@@ -2466,6 +2470,7 @@ SOP_YAPS::cookMySop(OP_Context &context)
             return error();
         m_reset=false;
         setColor( m_init_clr );
+        registerSources(); // emitters/colliders/fields were rebuilt
     }
 
     // Check if simulation needs to be computed:
@@ -2988,33 +2993,58 @@ SOP_YAPS::clearCacheCallback (void *data, int index, fpreal32 time, const PRM_Te
     return 1;
 }
 
-void
-SOP_YAPS::opChanged (OP_EventType reason, void *data)
+namespace {
+/// Dependency micro-node for the simulation's sources. Houdini's dependency
+/// graph calls becameDirty() when the data of one of its inputs is dirtied by
+/// an edit somewhere upstream (a parameter, a connection); that's how DOPs
+/// know to invalidate their cache.
+class yaps_SourcesMicroNode : public DEP_MicroNode
 {
-    if( m_debug_prm > 1 )
-        std::cout << "YAPS opChanged: event " << int( reason ) << std::endl;
-    SOP_Node::opChanged( reason, data );
+public:
+    explicit yaps_SourcesMicroNode( SOP_YAPS &sop ) : mySop( sop ) {}
+    const char *className() const override { return "yaps_SourcesMicroNode"; }
+    void becameDirty( DEP_MicroNode &src, const DEP_PropagateData &propdata ) override
+    {
+        mySop.sourcesModified( src );
+        DEP_MicroNode::becameDirty( src, propdata );
+    }
+private:
+    SOP_YAPS &mySop;
+};
 }
 
-int
-SOP_YAPS::propagateModification (OP_Node *by_whom, OP_EventType reason, int parm_index,
-        OP_PropagateData &prop_data)
+void
+SOP_YAPS::sourcesModified (const DEP_MicroNode &src)
 {
-    // Changes to our own parameters are handled by the dirty checks in the
-    // cook; anything else reaching us is an upstream modification. Cooking
-    // inputs at other times doesn't come through here.
     if( m_debug_prm > 1 )
+        std::cout << "YAPS: source dirtied (" << src.className() << ")" << std::endl;
+    m_inputsmodified = true;
+}
+
+void
+SOP_YAPS::registerSources ()
+{
+    if( !m_inputsmicronode )
+        m_inputsmicronode.reset( new yaps_SourcesMicroNode( *this ) );
+    m_inputsmicronode->clearInputs();
+    auto add = [&]( OP_Node *node )
     {
-        UT_String path;
-        if( by_whom )
-            by_whom->getFullPath( path );
-        std::cout << "YAPS propagateModification: by " << ( by_whom ? path.c_str() : "(null)" )
-            << ( by_whom == this ? " (self)" : "" ) << ", event " << int( reason )
-            << ", parm " << parm_index << std::endl;
-    }
-    if( by_whom && by_whom != this )
-        m_inputsmodified = true;
-    return SOP_Node::propagateModification( by_whom, reason, parm_index, prop_data );
+        if( node && node != this )
+            m_inputsmicronode->addExplicitInput( node->dataMicroNode() );
+    };
+    for( int i = 0; i < nConnectedInputs(); i++ )
+        add( getInput( i ) );
+    for( int i = 0; i < m_emitters.entries(); i++ )
+        if( m_emitters( i ) )
+            add( m_emitters( i )->sopnode );
+    for( int i = 0; i < m_colliders.entries(); i++ )
+        if( m_colliders( i ) )
+            add( m_colliders( i )->getSOPNode() );
+    for( int i = 0; i < m_fields.entries(); i++ )
+        if( m_fields( i ) )
+            add( m_fields( i )->getSOPNode() );
+    if( m_useterrain_prm )
+        add( m_terrain.sopnode );
 }
 
 void
