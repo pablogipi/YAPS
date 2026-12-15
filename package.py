@@ -12,7 +12,6 @@ authors = []  # TODO: your studio username(s)
 # so build one variant per Houdini version in use (same as houdini_plugins).
 variants = [
     ["houdini-21.0.792"],
-    ["houdini-22.0.466"],
 ]
 
 
