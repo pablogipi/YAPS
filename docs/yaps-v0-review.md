@@ -40,3 +40,20 @@ A single stateful SOP that runs the whole simulation inside `cookMySop`. It adva
 - New stage: `yaps_source` (the v0.2 emitter features).
 - New rule in the design doc: per-particle hashed randomness and no writes to shared state in parallel loops.
 - Bring the unit-test HDA and example scenes back as the regression suite from the start.
+
+## Lessons from bringing v0.2 back on Houdini 21 (Dec 2026)
+
+Bugs found running the old scenes, and what they mean for the new solver.
+
+| What happened | Lesson for the new YAPS |
+|---|---|
+| `Cache()` declared but never defined: the DSO loaded (lazy binding) and Houdini exited with `undefined symbol` on node creation | Check `nm -Cu` on plug-ins after building; on Windows MSVC refuses to link this. Opt-in `-DYAPS_NO_UNDEFINED=ON` exists (ignore tbb/openvdb symbols) |
+| Handles bound once to the output detail; Houdini can hand a SOP a new, **empty** output detail on any cook (e.g. a displayed Blast downstream holds the old one) | Never keep simulation state in `gdp` between cooks. v0.2 now simulates in a node-owned detail and copies it out; the new design keeps state in the Solver SOP |
+| Guides cooked before the first cook read uninitialised parameter caches; handles read when the attribute is off (substeps crash) | Initialise every member; check handles with `isValid()` before use; guides must not depend on cook state |
+| `GU_Detail::duplicate()` drops **private** attributes (`emitterindex`) | Avoid private attributes for state that must survive copies, or carry it separately |
+| Field destructor `unlock()`ed handles that were never locked; collider/field arrays misaligned with their multiparm index | Use RAII for handles; keep arrays indexed exactly like their parameters, with disabled placeholders |
+| Animated parameters (`$FF == 1`, animated domain) were treated as edits and reset the sim every frame | Distinguish edits from time: ignore time-dependent parameters in reset checks |
+| Narrow-band VDB colliders leaked: past the band the gradient is zero and the distance clamped | For SDF collisions, find the surface crossing along the step (start outside to end inside) and take the normal there, rather than projecting from the end position |
+| `isParmDirty()`, `propagateModification()` and `opChanged()` don't tell a SOP that something **upstream** was edited (only `OP_UI_CHANGED` arrived) | Use a `DEP_MicroNode` with each source's `dataMicroNode()` as input; its `becameDirty()` fires on edits anywhere upstream and not on time changes. This is how the v0.2 cache invalidates, and how DOPs do it |
+| The cache needs state that isn't in the geometry: next id, seeds, emitter source point | Keep *all* simulation state in the geometry (detail attributes) so any frame is a complete restart point |
+| The Seed parameter never did anything (`m_seed` uninitialised) | Hashed per-particle randomness (`id`, frame, substep, salt), as already in the design rules |
