@@ -186,6 +186,8 @@ class SOP_YAPS : public SOP_Node
         void updateCacheComment ();
         /// Something upstream (an input, an emitter/collider/field SOP) was
         /// modified: the cached frames belong to an older simulation.
+        /// Debug only (Debug >= 2): log the events this node receives
+        void opChanged (OP_EventType reason, void *data = nullptr) override;
         int  propagateModification (OP_Node *by_whom, OP_EventType reason, int parm_index,
                 OP_PropagateData &prop_data) override;	 
 

@@ -2988,6 +2988,14 @@ SOP_YAPS::clearCacheCallback (void *data, int index, fpreal32 time, const PRM_Te
     return 1;
 }
 
+void
+SOP_YAPS::opChanged (OP_EventType reason, void *data)
+{
+    if( m_debug_prm > 1 )
+        std::cout << "YAPS opChanged: event " << int( reason ) << std::endl;
+    SOP_Node::opChanged( reason, data );
+}
+
 int
 SOP_YAPS::propagateModification (OP_Node *by_whom, OP_EventType reason, int parm_index,
         OP_PropagateData &prop_data)
@@ -2995,16 +3003,17 @@ SOP_YAPS::propagateModification (OP_Node *by_whom, OP_EventType reason, int parm
     // Changes to our own parameters are handled by the dirty checks in the
     // cook; anything else reaching us is an upstream modification. Cooking
     // inputs at other times doesn't come through here.
-    if( by_whom && by_whom != this )
+    if( m_debug_prm > 1 )
     {
-        if( m_debug_prm > 1 )
-        {
-            UT_String path;
+        UT_String path;
+        if( by_whom )
             by_whom->getFullPath( path );
-            std::cout << "YAPS: modified upstream by " << path << " (event " << int( reason ) << ")" << std::endl;
-        }
-        m_inputsmodified = true;
+        std::cout << "YAPS propagateModification: by " << ( by_whom ? path.c_str() : "(null)" )
+            << ( by_whom == this ? " (self)" : "" ) << ", event " << int( reason )
+            << ", parm " << parm_index << std::endl;
     }
+    if( by_whom && by_whom != this )
+        m_inputsmodified = true;
     return SOP_Node::propagateModification( by_whom, reason, parm_index, prop_data );
 }
 
