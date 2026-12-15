@@ -51,6 +51,9 @@ struct SimState
     UT_Array<GA_Index>  emitterSrcPt;   // Emitter::sourceptnum
     UT_Array<unsigned>  colliderSeeds;  // Field seeds
     UT_Array<unsigned>  fieldSeeds;
+    /// The private "emitterindex" point attribute, in point index order:
+    /// GU_Detail::duplicate() doesn't copy private attributes.
+    UT_Array<int>       emitterIndex;
 };
 
 /*! \class Cache

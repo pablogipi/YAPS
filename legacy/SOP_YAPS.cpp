@@ -2907,6 +2907,14 @@ SOP_YAPS::saveSimState (SimState &state) const
     state.fieldSeeds.clear();
     for( int i = 0; i < m_fields.entries(); i++ )
         state.fieldSeeds.append( m_fields( i ) ? m_fields( i )->getSeed() : 0 );
+    state.emitterIndex.clear();
+    if( m_emitterindex_h.isValid() )
+    {
+        const GA_Size npts = gdp->getNumPoints();
+        state.emitterIndex.setCapacity( npts );
+        for( GA_Index i = 0; i < npts; i++ )
+            state.emitterIndex.append( m_emitterindex_h.get( gdp->pointOffset( i ) ) );
+    }
 }
 
 void
@@ -2937,6 +2945,19 @@ SOP_YAPS::restoreFromCache (int frame, UT_String &why)
     }
     // gdp is the simulation detail during the cook
     gdp->duplicate( *cached );
+    // duplicate() leaves out private attributes: rebuild "emitterindex"
+    // from the values stored with the frame (point index order is kept)
+    if( state->emitterIndex.entries() != gdp->getNumPoints() )
+    {
+        why.sprintf( "frame %d has %d emitter indices for %d points", frame,
+                int( state->emitterIndex.entries() ), int( gdp->getNumPoints() ) );
+        return false;
+    }
+    GA_RWHandleI emitterindex( gdp->addIntTuple( GA_ATTRIB_POINT, GA_SCOPE_PRIVATE, "emitterindex",
+                1, GA_Defaults( 0 ), 0, 0, GA_STORE_INT8 ) );
+    if( emitterindex.isValid() )
+        for( GA_Index i = 0; i < gdp->getNumPoints(); i++ )
+            emitterindex.set( gdp->pointOffset( i ), state->emitterIndex( i ) );
     if( !rebindSimDetail( why ) )
         return false;
     restoreSimState( *state );
