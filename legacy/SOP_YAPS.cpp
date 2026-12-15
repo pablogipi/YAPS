@@ -2379,6 +2379,10 @@ SOP_YAPS::cookMySop(OP_Context &context)
 
     // Cached frames belong to one run of the simulation: drop them when a
     // parameter or an input that changes the result has changed
+    // An upstream edit changes the simulation like one of our own reset
+    // parameters: same "Simulation needs reset" state and node colour
+    if( m_inputsmodified )
+        m_parmsdirty.system = true;
     if( m_parmsdirty.system || m_parmsdirty.visualization || m_inputsmodified )
     {
         if( m_debug_prm > 0 && !m_cache.isEmpty() )
