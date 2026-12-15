@@ -1230,6 +1230,9 @@ SOP_YAPS::m_field_parms[] =
 //
 // Main UI
 //
+// Persistence reads the "collided" attribute, which State or Collision attributes create
+static PRM_Conditional m_collisionattrspersist_disable( "{ collisionattrs == 0 stateattrs == 0 }" );
+
 static PRM_Default m_cachemaxmem_default( 4096 );
 static PRM_Range   m_cachemaxmem_range( PRM_RANGE_RESTRICTED, 0, PRM_RANGE_UI, 16384 );
 static PRM_Range   m_cachemaxframes_range( PRM_RANGE_RESTRICTED, 0, PRM_RANGE_UI, 1000 );
@@ -1290,7 +1293,7 @@ SOP_YAPS::myTemplateList[] = {
         PRM_Template(PRM_SWITCHER,	sizeof(m_attributesSwitcherDefaults) / sizeof(PRM_Default), &m_attributes_names[0], m_attributesSwitcherDefaults),
         PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[1], PRMzeroDefaults, 0, 0, 0, 0, 1, m_stateattrs_help, 0), // State attributes
         PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[2], PRMzeroDefaults, 0, 0, 0, 0, 1, m_collisionattrs_help, 0), // Collision attributes
-        PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[3], PRMoneDefaults, 0, 0, 0, 0, 1, m_collisionattrspersist_help, 0), // Collision attributes
+        PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[3], PRMoneDefaults, 0, 0, 0, 0, 1, m_collisionattrspersist_help, &m_collisionattrspersist_disable), // Persistent collision attributes
         PRM_Template(PRM_TOGGLE_E,      1, &m_attributes_names[4], PRMzeroDefaults, 0, 0, 0, 0, 1, m_speed_help, 0), // Speed attribute
         // Groups
             PRM_Template(PRM_TOGGLE_E, 1, &m_attributes_names[5],  PRMzeroDefaults, 0, 0, 0, 0, 1, m_justborngrp_help, 0), // Create Just Born Group
