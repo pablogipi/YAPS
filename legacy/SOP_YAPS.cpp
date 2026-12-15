@@ -1491,7 +1491,7 @@ SOP_YAPS::myConstructor(OP_Network *net, const char *name, OP_Operator *op)
 SOP_YAPS::SOP_YAPS(OP_Network *net, const char *name, OP_Operator *op)
 : SOP_Node(net, name, op),
     m_xformOrder(UT_XformOrder::SRT), m_groundN(0.0, 1.0, 0.0), m_particles_splitrange(0),
-    m_guideparmsready(false), m_simdetail(new GU_Detail), m_reset(false)
+    m_guideparmsready(false), m_simdetail(new GU_Detail), m_inputsmodified(false), m_reset(false)
 {
     //UT_String nodepath;
     //net->getPathWithSubnet( nodepath );
@@ -2244,10 +2244,8 @@ SOP_YAPS::initSystem(OP_Context &context)
         if(!addTerrain( context ))
             return false;
 
-    //
-    // Init cache
-    //
-    m_cache.reset();
+    // The cache is not cleared here: going back to the start frame doesn't
+    // change the simulation. cookMySop() resets it when something does.
 
 
     // Show outliner
@@ -2378,6 +2376,16 @@ SOP_YAPS::cookMySop(OP_Context &context)
     //std::cout << "Time: " <<  int( m_nowframe <= m_start_prm ) << std::endl;
     //std::cout << "Gdp Initialised? " <<  !isGdpCorrectlyInitialised() << std::endl;
     //std::cout << "Parms Dirty? " <<  m_parmsdirty.system << std::endl;
+
+    // Cached frames belong to one run of the simulation: drop them when a
+    // parameter or an input that changes the result has changed
+    if( m_parmsdirty.system || m_parmsdirty.visualization || m_inputsmodified )
+    {
+        if( m_debug_prm > 0 && !m_cache.isEmpty() )
+            std::cout << "Cache reset: " << ( m_inputsmodified ? "input modified" : "parameter changed" ) << std::endl;
+        m_cache.reset();
+        m_inputsmodified = false;
+    }
 
     // Check if simulation needs to be reseted because some parameter changed
     if( m_nowframe > m_start_prm && m_parmsdirty.system ) {
@@ -2978,6 +2986,26 @@ SOP_YAPS::clearCacheCallback (void *data, int index, fpreal32 time, const PRM_Te
     sop->updateCacheComment();
     sop->forceRecook();
     return 1;
+}
+
+void
+SOP_YAPS::propagateModification (OP_Node *by_whom, OP_EventType reason, int parm_index,
+        OP_PropagateData &prop_data)
+{
+    // Changes to our own parameters are handled by the dirty checks in the
+    // cook; anything else reaching us is an upstream modification. Cooking
+    // inputs at other times doesn't come through here.
+    if( by_whom && by_whom != this )
+    {
+        if( m_debug_prm > 1 )
+        {
+            UT_String path;
+            by_whom->getFullPath( path );
+            std::cout << "YAPS: modified upstream by " << path << " (event " << int( reason ) << ")" << std::endl;
+        }
+        m_inputsmodified = true;
+    }
+    SOP_Node::propagateModification( by_whom, reason, parm_index, prop_data );
 }
 
 void

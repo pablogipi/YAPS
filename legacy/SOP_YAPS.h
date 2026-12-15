@@ -6,7 +6,7 @@
 
 #include "YAPS_Types.h"
 #include <memory>
-#include <deque>
+#include <map>
 #include "profile.h"
 
 
@@ -57,11 +57,11 @@ struct SimState
 };
 
 /*! \class Cache
- *  \brief In-memory cache of simulated frames.
+ *  \brief In-memory cache of simulated frames, keyed by frame.
  *
- *  Frames are contiguous, from firstFrame() to lastFrame(). Storing frame F
- *  drops any cached frames from F on (they belong to an older run of the
- *  simulation). Limits drop the oldest frames first.
+ *  The cache describes one run of the simulation: reset() it whenever
+ *  something that changes the result changes (parameters, inputs). Limits
+ *  drop the earliest frames first.
  */
 class Cache
 {
@@ -73,39 +73,42 @@ class Cache
         }
         void reset() {
             m_frames.clear();
-            m_first_frame = 0;
             m_mem = 0;
         }
         bool  isEmpty() const     { return m_frames.empty(); }
-        int   firstFrame() const  { return m_first_frame; }
-        int   lastFrame() const   { return m_first_frame + int( m_frames.size() ) - 1; }
+        int   firstFrame() const  { return isEmpty() ? 0 : m_frames.begin()->first; }
+        int   lastFrame() const   { return isEmpty() ? 0 : m_frames.rbegin()->first; }
         int   numFrames() const   { return int( m_frames.size() ); }
         exint memoryUsage() const { return m_mem; }
 
         bool has( int frame ) const {
-            return !isEmpty() && frame >= firstFrame() && frame <= lastFrame();
+            return m_frames.find( frame ) != m_frames.end();
         }
         /// Latest cached frame at or before \p frame.
         bool latestAtOrBefore( int frame, int &cached ) const {
-            if( isEmpty() || frame < firstFrame() )
+            auto it = m_frames.upper_bound( frame );
+            if( it == m_frames.begin() )
                 return false;
-            cached = SYSmin( frame, lastFrame() );
+            --it;
+            cached = it->first;
             return true;
         }
         const GU_Detail *detail( int frame ) const {
-            return has( frame ) ? m_frames[ frame - m_first_frame ].gdh.gdp() : 0;
+            auto it = m_frames.find( frame );
+            return it != m_frames.end() ? it->second.gdh.gdp() : 0;
         }
         const SimState *state( int frame ) const {
-            return has( frame ) ? &m_frames[ frame - m_first_frame ].state : 0;
+            auto it = m_frames.find( frame );
+            return it != m_frames.end() ? &it->second.state : 0;
         }
 
-        /// Store a copy of \p src as \p frame.
+        /// Store a copy of \p src as \p frame (replacing it if cached).
         void store( int frame, const GU_Detail &src, const SimState &state ) {
-            dropFrom( frame );
-            if( !isEmpty() && frame != lastFrame() + 1 )
-                reset();               // not contiguous: start again
-            if( isEmpty() )
-                m_first_frame = frame;
+            auto old = m_frames.find( frame );
+            if( old != m_frames.end() ) {
+                m_mem -= old->second.mem;
+                m_frames.erase( old );
+            }
             Entry e;
             GU_Detail *copy = new GU_Detail;
             copy->duplicate( src );
@@ -113,15 +116,8 @@ class Cache
             e.state = state;
             e.mem = copy->getMemoryUsage( true );
             m_mem += e.mem;
-            m_frames.push_back( e );
+            m_frames.emplace( frame, e );
             enforceLimits();
-        }
-        /// Drop cached frames from \p frame on.
-        void dropFrom( int frame ) {
-            while( !isEmpty() && lastFrame() >= frame ) {
-                m_mem -= m_frames.back().mem;
-                m_frames.pop_back();
-            }
         }
 
     private:
@@ -135,18 +131,17 @@ class Cache
             while( m_frames.size() > 1 &&
                     ( ( m_max_frames > 0 && int( m_frames.size() ) > m_max_frames ) ||
                       ( m_max_mem > 0 && m_mem > m_max_mem ) ) ) {
-                m_mem -= m_frames.front().mem;
-                m_frames.pop_front();
-                m_first_frame++;
+                m_mem -= m_frames.begin()->second.mem;
+                m_frames.erase( m_frames.begin() );
             }
         }
 
-        std::deque<Entry> m_frames;
-        int               m_first_frame = 0;
-        exint             m_mem = 0;
-        int               m_max_frames = 0;   // 0: no limit
-        exint             m_max_mem = 0;      // bytes, 0: no limit
+        std::map<int, Entry> m_frames;
+        exint                m_mem = 0;
+        int                  m_max_frames = 0;   // 0: no limit
+        exint                m_max_mem = 0;      // bytes, 0: no limit
 };
+
 
 
 class SOP_YAPS : public SOP_Node
@@ -188,7 +183,11 @@ class SOP_YAPS : public SOP_Node
         void getNodeSpecificInfoText (OP_Context &context, OP_NodeInfoParms &iparms) override;
         /// Keep a "YAPS cache: ..." line in the node comment (other comment
         /// lines are kept). Turn on "Show comment in Network" to see it.
-        void updateCacheComment ();	 
+        void updateCacheComment ();
+        /// Something upstream (an input, an emitter/collider/field SOP) was
+        /// modified: the cached frames belong to an older simulation.
+        void propagateModification (OP_Node *by_whom, OP_EventType reason, int parm_index,
+                OP_PropagateData &prop_data) override;	 
 
         /**
             * @brief Get emitter internal data
@@ -377,6 +376,7 @@ class SOP_YAPS : public SOP_Node
         /// give the SOP a different (empty) output detail on any cook, so the
         /// output is a copy of this one, made at the end of every cook.
         std::unique_ptr<GU_Detail> m_simdetail;
+        bool              m_inputsmodified;    // Set by propagateModification(), invalidates the cache
         bool              m_reset;            // Whether or not to reset the system. Use to initialise many areas
         double            m_lastCookTime;    // Last cooked time
         uint              m_particleIndexIt;         // Index iterator to add particles id
