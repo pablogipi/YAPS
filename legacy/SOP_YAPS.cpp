@@ -2988,7 +2988,7 @@ SOP_YAPS::clearCacheCallback (void *data, int index, fpreal32 time, const PRM_Te
     return 1;
 }
 
-void
+int
 SOP_YAPS::propagateModification (OP_Node *by_whom, OP_EventType reason, int parm_index,
         OP_PropagateData &prop_data)
 {
@@ -3005,7 +3005,7 @@ SOP_YAPS::propagateModification (OP_Node *by_whom, OP_EventType reason, int parm
         }
         m_inputsmodified = true;
     }
-    SOP_Node::propagateModification( by_whom, reason, parm_index, prop_data );
+    return SOP_Node::propagateModification( by_whom, reason, parm_index, prop_data );
 }
 
 void
